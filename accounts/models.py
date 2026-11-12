@@ -1,4 +1,5 @@
 from django.contrib.auth.models import AbstractUser
+from django.core.exceptions import ValidationError
 from django.db import models
 
 
@@ -13,6 +14,17 @@ class User(AbstractUser):
   )
   department = models.CharField(max_length=100, blank=True, null=True)
   cabin_number = models.CharField(max_length=50, blank=True, null=True)
+
+  def clean(self):
+    super().clean()
+    if self.role == self.Role.FACULTY and not self.department:
+      raise ValidationError(
+          {'department': 'Faculty members must be assigned to a department.'}
+      )
+
+  def save(self, *args, **kwargs):
+    self.full_clean()
+    super().save(*args, **kwargs)
 
   def __str__(self):
     return f'{self.username} ({self.role})'
