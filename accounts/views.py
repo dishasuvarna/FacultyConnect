@@ -24,4 +24,8 @@ class FacultyListView(generics.ListAPIView):
   permission_classes = [permissions.IsAuthenticated]
 
   def get_queryset(self):
-    return User.objects.filter(role=User.Role.FACULTY)
+    queryset = User.objects.filter(role=User.Role.FACULTY)
+    department = self.request.query_params.get('department', None)
+    if department:
+      queryset = queryset.filter(department__icontains=department)
+    return queryset
