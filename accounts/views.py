@@ -1,3 +1,27 @@
-from django.shortcuts import render
+from django.contrib.auth import get_user_model
+from rest_framework import generics, permissions
+from .serializers import UserSerializer
 
-# Create your views here.
+User = get_user_model()
+
+
+class RegisterView(generics.CreateAPIView):
+  queryset = User.objects.all()
+  permission_classes = [permissions.AllowAny]
+  serializer_class = UserSerializer
+
+
+class ProfileView(generics.RetrieveUpdateAPIView):
+  serializer_class = UserSerializer
+  permission_classes = [permissions.IsAuthenticated]
+
+  def get_object(self):
+    return self.request.user
+
+
+class FacultyListView(generics.ListAPIView):
+  serializer_class = UserSerializer
+  permission_classes = [permissions.IsAuthenticated]
+
+  def get_queryset(self):
+    return User.objects.filter(role=User.Role.FACULTY)
