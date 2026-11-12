@@ -76,3 +76,21 @@ SIMPLE_JWT = {
 
 # Allow frontend teammates to connect from any local port (e.g., Live Server)
 CORS_ALLOW_ALL_ORIGINS = True
+
+
+
+TEMPLATES = [
+    {
+        'BACKEND': 'django.template.backends.django.DjangoTemplates',
+        'DIRS': [],
+        'APP_DIRS': True,
+        'OPTIONS': {
+            'context_processors': [
+                'django.template.context_processors.debug',
+                'django.template.context_processors.request',
+                'django.contrib.auth.context_processors.auth',
+                'django.contrib.messages.context_processors.messages',
+            ],
+        },
+    },
+]
