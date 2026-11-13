@@ -3,28 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FacultyConnect | Live Prototype</title>
+  <title>FacultyConnect | Advanced Dashboard</title>
   <style>
     :root { --primary: #2563eb; --bg: #f8fafc; --card: #ffffff; --text: #1e293b; }
     body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 0; }
     header { background: var(--primary); color: white; padding: 1rem 2rem; display: flex; justify-content: space-between; align-items: center; }
-    .container { max-width: 1000px; margin: 2rem auto; padding: 0 1rem; }
+    .container { max-width: 1100px; margin: 2rem auto; padding: 0 1rem; }
     .card { background: var(--card); border-radius: 8px; padding: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 1.5rem; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
     input, select, textarea, button { width: 100%; padding: 0.6rem; margin-top: 0.4rem; margin-bottom: 1rem; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
     button { background: var(--primary); color: white; border: none; font-weight: 600; cursor: pointer; }
     button:hover { opacity: 0.9; }
     button.secondary { background: #64748b; }
     button.success { background: #16a34a; }
     button.danger { background: #dc2626; }
-    .badge { padding: 0.25rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: bold; }
+    .badge { padding: 0.25rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: bold; display: inline-block; }
     .AVAILABLE, .ACCEPTED { background: #dcfce7; color: #166534; }
     .IN_CLASS, .BUSY, .PENDING { background: #fef9c3; color: #854d0e; }
     .OFFLINE, .REJECTED { background: #fee2e2; color: #991b1b; }
     .COMPLETED { background: #e2e8f0; color: #334155; }
     .hidden { display: none; }
     table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
-    th, td { text-align: left; padding: 0.75rem; border-bottom: 1px solid #e2e8f0; }
+    th, td { text-align: left; padding: 0.75rem; border-bottom: 1px solid #e2e8f0; font-size: 0.95rem; }
   </style>
 </head>
 <body>
@@ -71,13 +71,14 @@
   <div id="student-dashboard" class="hidden">
     <div class="card">
       <h3>Faculty Directory & Live Availability</h3>
-      <input type="text" id="dept-filter" placeholder="Filter by department (e.g., CSE)..." onkeyup="loadFaculty()" />
-      <div id="faculty-list" class="grid"></div>
+      <input type="text" id="dept-filter" placeholder="Filter by department (e.g., CSE)..." onkeyup="loadStudentData()" />
+      <div id="faculty-list" class="grid" style="margin-top: 1rem;"></div>
     </div>
 
     <div class="card">
-      <h3>Book Appointment</h3>
-      <select id="book-faculty-id"></select>
+      <h3>Book Appointment & Consultation Slot</h3>
+      <select id="book-faculty-id" onchange="loadFacultyTimetable()"></select>
+      <div id="faculty-timetable-view" style="font-size: 0.9rem; color: #475569; margin-bottom: 1rem;"></div>
       <input type="date" id="book-date" />
       <input type="time" id="book-time" />
       <textarea id="book-purpose" placeholder="Reason for consultation..."></textarea>
@@ -85,7 +86,7 @@
     </div>
 
     <div class="card">
-      <h3>My Appointments & Queue Tokens</h3>
+      <h3>My Appointments & Live Queue Tokens</h3>
       <table>
         <thead><tr><th>Faculty</th><th>Date & Time</th><th>Purpose</th><th>Status</th><th>Queue Token</th></tr></thead>
         <tbody id="student-appointments"></tbody>
@@ -110,7 +111,20 @@
     </div>
 
     <div class="card">
-      <h3>Student Appointment Requests & Queue</h3>
+      <h3>Manage Weekly Timetable & Slots</h3>
+      <select id="tt-day">
+        <option value="MON">Monday</option><option value="TUE">Tuesday</option><option value="WED">Wednesday</option>
+        <option value="THU">Thursday</option><option value="FRI">Friday</option>
+      </select>
+      <input type="text" id="tt-activity" placeholder="Activity / Class Name (e.g., Data Structures Lecture)" />
+      <input type="time" id="tt-start" />
+      <input type="time" id="tt-end" />
+      <button onclick="addTimetableEntry()" class="secondary">Add Timetable Entry</button>
+      <div id="my-timetable-list"></div>
+    </div>
+
+    <div class="card">
+      <h3>Student Appointment Requests & Active Queue</h3>
       <table>
         <thead><tr><th>Token</th><th>Student</th><th>Date & Time</th><th>Purpose</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody id="faculty-appointments"></tbody>
@@ -121,7 +135,7 @@
   <!-- ADMIN DASHBOARD -->
   <div id="admin-dashboard" class="hidden">
     <div class="card">
-      <h3>System-Wide Appointment & Queue Monitor</h3>
+      <h3>System-Wide Monitor</h3>
       <table>
         <thead><tr><th>Token</th><th>Student</th><th>Faculty</th><th>Dept</th><th>Date</th><th>Status</th></tr></thead>
         <tbody id="admin-appointments"></tbody>
@@ -134,6 +148,7 @@
   const API = "http://127.0.0.1:8000/api";
   let token = localStorage.getItem("access");
   let currentUser = null;
+  let ws = null;
 
   function toggleFacultyFields() {
     const role = document.getElementById("reg-role").value;
@@ -143,11 +158,7 @@
   async function apiFetch(endpoint, method = "GET", body = null) {
     const headers = { "Content-Type": "application/json" };
     if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch(`${API}${endpoint}`, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : null
-    });
+    const res = await fetch(`${API}${endpoint}`, { method, headers, body: body ? JSON.stringify(body) : null });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       alert("Error: " + JSON.stringify(err));
@@ -168,7 +179,7 @@
       cabin_number: document.getElementById("reg-cabin").value
     };
     await apiFetch("/accounts/register/", "POST", payload);
-    alert("Registered! Please log in.");
+    alert("Registered successfully! Please log in.");
   }
 
   async function login() {
@@ -186,6 +197,19 @@
     location.reload();
   }
 
+  function initWebSocket() {
+    ws = new WebSocket('ws://127.0.0.1:8000/ws/availability/');
+    ws.onmessage = function(event) {
+      const packet = JSON.parse(event.data);
+      if (packet.type === 'AVAILABILITY_CHANGE' && currentUser && currentUser.role === 'STUDENT') {
+        loadStudentData();
+      }
+    };
+    ws.onclose = function() {
+      setTimeout(initWebSocket, 3000);
+    };
+  }
+
   async function initApp() {
     if (!token) return;
     try {
@@ -194,13 +218,16 @@
       document.getElementById("nav-user").classList.remove("hidden");
       document.getElementById("user-badge").innerText = `${currentUser.username} (${currentUser.role})`;
 
+      initWebSocket();
+
       if (currentUser.role === "STUDENT") {
         document.getElementById("student-dashboard").classList.remove("hidden");
-        loadFaculty();
+        loadStudentData();
         loadAppointments();
       } else if (currentUser.role === "FACULTY") {
         document.getElementById("faculty-dashboard").classList.remove("hidden");
         loadAppointments();
+        loadFacultyTimetable();
       } else if (currentUser.role === "ADMIN") {
         document.getElementById("admin-dashboard").classList.remove("hidden");
         loadAppointments();
@@ -208,7 +235,7 @@
     } catch (e) { logout(); }
   }
 
-  async function loadFaculty() {
+  async function loadStudentData() {
     const dept = document.getElementById("dept-filter").value;
     const faculty = await apiFetch(`/accounts/faculty/?department=${dept}`);
     const availabilities = await apiFetch("/availability/");
@@ -231,6 +258,36 @@
         </div>`;
       select.innerHTML += `<option value="${f.id}">Prof. ${f.first_name} ${f.last_name} (${f.department})</option>`;
     });
+    if (select.value) loadFacultyTimetable();
+  }
+
+  async function loadFacultyTimetable() {
+    const facultyId = currentUser.role === 'FACULTY' ? currentUser.id : document.getElementById("book-faculty-id").value;
+    if (!facultyId) return;
+    try {
+      const timetables = await apiFetch(`/scheduling/timetables/?faculty=${facultyId}`);
+      const view = document.getElementById("faculty-timetable-view");
+      if (view) {
+        view.innerHTML = timetables.length ? "<strong>Scheduled Hours:</strong> " + timetables.map(t => `${t.day}: ${t.start_time} - ${t.end_time} (${t.activity})`).join(" | ") : "No timetable entries listed.";
+      }
+      if (currentUser.role === 'FACULTY') {
+        const list = document.getElementById("my-timetable-list");
+        if (list) {
+          list.innerHTML = "<ul>" + timetables.map(t => `<li>${t.day} | ${t.start_time} to ${t.end_time} : ${t.activity}</li>`).join("") + "</ul>";
+        }
+      }
+    } catch(e) {}
+  }
+
+  async function addTimetableEntry() {
+    await apiFetch("/scheduling/timetables/", "POST", {
+      day: document.getElementById("tt-day").value,
+      activity: document.getElementById("tt-activity").value,
+      start_time: document.getElementById("tt-start").value,
+      end_time: document.getElementById("tt-end").value
+    });
+    alert("Timetable slot added!");
+    loadFacultyTimetable();
   }
 
   async function bookAppointment() {
@@ -240,7 +297,7 @@
       time_slot: document.getElementById("book-time").value,
       purpose: document.getElementById("book-purpose").value
     });
-    alert("Appointment requested!");
+    alert("Appointment requested and queue token generated!");
     loadAppointments();
   }
 
