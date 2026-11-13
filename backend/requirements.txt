@@ -1,0 +1,6 @@
+Django>=5.2
+djangorestframework>=3.15
+djangorestframework-simplejwt>=5.3
+django-cors-headers>=4.4
+# Only needed if you switch to PostgreSQL (DB_ENGINE=postgres):
+# psycopg[binary]>=3.1

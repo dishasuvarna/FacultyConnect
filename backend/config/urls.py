@@ -4,16 +4,16 @@ from django.urls import include, path
 
 
 def api_root(request):
-  return JsonResponse({
-      'project': 'FacultyConnect - Real-Time Faculty Availability System',
-      'version': '1.0.0',
-      'endpoints': {
-          'admin': '/admin/',
-          'accounts': '/api/accounts/',
-          'availability': '/api/availability/',
-          'appointments': '/api/appointments/',
-      },
-  })
+    return JsonResponse({
+        'project': 'FacultyConnect - Real-Time Faculty Availability System',
+        'version': '1.1.0',
+        'endpoints': {
+            'admin': '/admin/',
+            'accounts': '/api/accounts/',
+            'availability': '/api/availability/',
+            'appointments': '/api/appointments/',
+        },
+    })
 
 
 urlpatterns = [
