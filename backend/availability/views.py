@@ -1,46 +1,71 @@
-from asgiref.sync import async_to_sync
-from channels.layers import get_channel_layer
+from django.contrib.auth import get_user_model
+from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions
+
+from accounts.permissions import IsFaculty
+from config.utils import parse_since
+
 from .models import FacultyAvailability
-from .serializers import AvailabilitySerializer
+from .serializers import FacultyAvailabilitySerializer
+
+User = get_user_model()
 
 
-class AvailabilityListView(generics.ListAPIView):
-  queryset = FacultyAvailability.objects.all()
-  serializer_class = AvailabilitySerializer
-  permission_classes = [permissions.IsAuthenticated]
+class FacultyAvailabilityListView(generics.ListAPIView):
+    """All faculty availability.
 
-  def get_queryset(self):
-    queryset = FacultyAvailability.objects.all()
-    department = self.request.query_params.get('department', None)
-    if department:
-      queryset = queryset.filter(user__department__icontains=department)
-    return queryset
+    Filters: ?department=, ?status=AVAILABLE, ?since=<ISO datetime>
+    (``since`` returns only records changed after that moment - use it for polling).
+    """
+
+    serializer_class = FacultyAvailabilitySerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        # Backfill records for faculty created before the signal existed
+        missing = User.objects.filter(role=User.Role.FACULTY, availability__isnull=True)
+        if missing.exists():
+            FacultyAvailability.objects.bulk_create(
+                [FacultyAvailability(faculty=user) for user in missing]
+            )
+
+        queryset = FacultyAvailability.objects.select_related('faculty').filter(
+            faculty__role=User.Role.FACULTY
+        ).order_by('faculty__first_name', 'faculty__username')
+
+        params = self.request.query_params
+        department = params.get('department')
+        if department:
+            queryset = queryset.filter(faculty__department__icontains=department)
+        status_value = params.get('status')
+        if status_value:
+            queryset = queryset.filter(status=status_value.upper())
+        since = parse_since(self.request)
+        if since:
+            queryset = queryset.filter(updated_at__gt=since)
+        return queryset
 
 
-class AvailabilityUpdateView(generics.RetrieveUpdateAPIView):
-  queryset = FacultyAvailability.objects.all()
-  serializer_class = AvailabilitySerializer
-  permission_classes = [permissions.IsAuthenticated]
+class FacultyAvailabilityDetailView(generics.RetrieveAPIView):
+    """Availability of one faculty member, looked up by the faculty user's id."""
 
-  def get_object(self):
-    obj, created = FacultyAvailability.objects.get_or_create(
-        user=self.request.user
-    )
-    return obj
+    serializer_class = FacultyAvailabilitySerializer
+    permission_classes = [permissions.IsAuthenticated]
 
-  def perform_update(self, serializer):
-    instance = serializer.save()
-    # Broadcast change via Channels layer
-    channel_layer = get_channel_layer()
-    async_to_sync(channel_layer.group_send)(
-        'faculty_updates',
-        {
-            'type': 'availability_update',
-            'data': {
-                'username': instance.user.username,
-                'status': instance.status,
-                'message': instance.message,
-            },
-        },
-    )
+    def get_object(self):
+        faculty = get_object_or_404(
+            User, pk=self.kwargs['faculty_id'], role=User.Role.FACULTY
+        )
+        obj, _ = FacultyAvailability.objects.get_or_create(faculty=faculty)
+        return obj
+
+
+class FacultyAvailabilityUpdateView(generics.RetrieveUpdateAPIView):
+    """Faculty-only: view/update your own status."""
+
+    serializer_class = FacultyAvailabilitySerializer
+    permission_classes = [IsFaculty]
+
+    def get_object(self):
+        obj, _ = FacultyAvailability.objects.get_or_create(faculty=self.request.user)
+        return obj

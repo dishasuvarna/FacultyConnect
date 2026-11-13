@@ -43,7 +43,6 @@ INSTALLED_APPS = [
 
     # Local apps
     'accounts',
-    'channels',
     'availability',
     'appointments',
 ]
@@ -136,12 +135,3 @@ STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-
-
-
-ASGI_APPLICATION = 'config.asgi.application'
-CHANNEL_LAYERS = {
-    'default': {
-        'BACKEND': 'channels.layers.InMemoryChannelLayer',
-    },
-}

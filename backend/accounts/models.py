@@ -14,6 +14,7 @@ class User(AbstractUser):
     )
     department = models.CharField(max_length=100, blank=True, null=True)
     cabin_number = models.CharField(max_length=50, blank=True, null=True)
+    designation = models.CharField(max_length=100, blank=True, null=True)
 
     def clean(self):
         super().clean()

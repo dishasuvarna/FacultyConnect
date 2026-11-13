@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 User = get_user_model()
 
@@ -27,6 +28,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             'role',
             'department',
             'cabin_number',
+            'designation',
         )
 
     def validate_password(self, value):
@@ -60,8 +62,9 @@ class ProfileSerializer(serializers.ModelSerializer):
             'role',
             'department',
             'cabin_number',
+            'designation',
         )
-        read_only_fields = ('id', 'username', 'role')
+        read_only_fields = ('id', 'username', 'role', 'designation')
 
     def validate(self, attrs):
         user = self.instance
@@ -112,6 +115,7 @@ class FacultyPublicSerializer(serializers.ModelSerializer):
             'full_name',
             'department',
             'cabin_number',
+            'designation',
             'availability_status',
             'availability_message',
         )
@@ -127,3 +131,13 @@ class FacultyPublicSerializer(serializers.ModelSerializer):
     def get_availability_message(self, obj):
         availability = self._availability(obj)
         return availability.message if availability else None
+
+
+class LoginSerializer(TokenObtainPairSerializer):
+    """Normal JWT login, plus the signed-in user's profile so the frontend
+    knows the role without a second request."""
+
+    def validate(self, attrs):
+        data = super().validate(attrs)
+        data['user'] = ProfileSerializer(self.user).data
+        return data

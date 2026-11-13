@@ -218,3 +218,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Contains Aadhaar numbers - never commit
+backend/seed_data/*.xlsx
+backend/credentials.csv

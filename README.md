@@ -5,7 +5,7 @@ Real-Time Faculty Availability, Appointment and Queue Management System.
 ```
 FacultyConnect/
 ├── backend/    Django + DRF + JWT API
-└── frontend/   (put the frontend here)
+└── frontend/   Plain HTML/CSS/JS app (no build step)
 ```
 
 ## Run the backend
@@ -16,7 +16,7 @@ python -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 python manage.py migrate
-python manage.py createsuperuser  # superusers automatically get the ADMIN role
+python manage.py seed_users --demo   # creates all logins from backend/seed_data/*.xlsx
 python manage.py runserver
 python manage.py test             # run the test suite
 ```
@@ -88,3 +88,33 @@ GET /api/availability/?since=2026-11-13T10:30:00Z
 
 (URL-encode `+` in offsets as `%2B`, or use `Z`.) Django Channels/websockets can be added
 later without changing the data model.
+
+
+## Logins (created by `seed_users`)
+
+| Role | ID | Password |
+|---|---|---|
+| Student | USN from `seed_data/students.xlsx` (e.g. `4CB24CS001`) | Aadhaar number from the sheet (spaces allowed) |
+| Faculty | Random ID `FAC####` (list in `Login_IDs.xlsx`) | Aadhaar number from the sheet |
+| Admin | Random ID `ADM####` | Random 12-digit number printed by the command |
+
+* `python manage.py seed_users --demo` also adds sample availability statuses and appointments so the screens are not empty. Leave `--demo` off for a clean start.
+* The command is safe to re-run: IDs are generated from a fixed seed and nothing is duplicated. `--reset-passwords` puts accounts back to their Aadhaar password.
+* Aadhaar numbers are stored only as hashed passwords. `backend/seed_data/*.xlsx` is in `.gitignore`; keep it out of git.
+* Users can change their password in **Profile**. The login screen accepts the new password the same way.
+
+## Run the frontend
+
+```bash
+cd frontend
+python -m http.server 5500      # then open http://127.0.0.1:5500
+```
+
+The API address is in `frontend/js/config.js` (`API_BASE`, default `http://127.0.0.1:8000/api`).
+Live pages poll every 8 seconds using `?since=` for availability.
+
+| Role | Screens |
+|---|---|
+| Student | Faculty board (live door signs, filters, book a visit), My tokens (queue place, edit, cancel, history), Profile |
+| Faculty | My desk (set status and note, live queue with approve / reject / mark done), All requests, Profile |
+| Admin | Overview (lamp wall, longest queues, activity), Faculty directory with queue view, All appointments (decide or delete), Profile |

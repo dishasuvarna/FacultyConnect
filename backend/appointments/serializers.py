@@ -26,6 +26,11 @@ class AppointmentSerializer(serializers.ModelSerializer):
 
     student_username = serializers.CharField(source='student.username', read_only=True)
     faculty_username = serializers.CharField(source='faculty.username', read_only=True)
+    student_name = serializers.CharField(source='student.get_full_name', read_only=True)
+    faculty_name = serializers.CharField(source='faculty.get_full_name', read_only=True)
+    faculty_designation = serializers.CharField(source='faculty.designation', read_only=True)
+    faculty_department = serializers.CharField(source='faculty.department', read_only=True)
+    faculty_cabin = serializers.CharField(source='faculty.cabin_number', read_only=True)
 
     class Meta:
         model = Appointment
@@ -35,6 +40,11 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'student_username',
             'faculty',
             'faculty_username',
+            'student_name',
+            'faculty_name',
+            'faculty_designation',
+            'faculty_department',
+            'faculty_cabin',
             'requested_time',
             'status',
             'queue_position',
