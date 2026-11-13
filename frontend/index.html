@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FacultyConnect | Live Prototype</title>
+  <style>
+    :root { --primary: #2563eb; --bg: #f8fafc; --card: #ffffff; --text: #1e293b; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 0; }
+    header { background: var(--primary); color: white; padding: 1rem 2rem; display: flex; justify-content: space-between; align-items: center; }
+    .container { max-width: 1000px; margin: 2rem auto; padding: 0 1rem; }
+    .card { background: var(--card); border-radius: 8px; padding: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 1.5rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+    input, select, textarea, button { width: 100%; padding: 0.6rem; margin-top: 0.4rem; margin-bottom: 1rem; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+    button { background: var(--primary); color: white; border: none; font-weight: 600; cursor: pointer; }
+    button:hover { opacity: 0.9; }
+    button.secondary { background: #64748b; }
+    button.success { background: #16a34a; }
+    button.danger { background: #dc2626; }
+    .badge { padding: 0.25rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: bold; }
+    .AVAILABLE, .ACCEPTED { background: #dcfce7; color: #166534; }
+    .IN_CLASS, .BUSY, .PENDING { background: #fef9c3; color: #854d0e; }
+    .OFFLINE, .REJECTED { background: #fee2e2; color: #991b1b; }
+    .COMPLETED { background: #e2e8f0; color: #334155; }
+    .hidden { display: none; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+    th, td { text-align: left; padding: 0.75rem; border-bottom: 1px solid #e2e8f0; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h2>FacultyConnect</h2>
+  <div id="nav-user" class="hidden">
+    <span id="user-badge" style="margin-right: 1rem; font-weight: bold;"></span>
+    <button onclick="logout()" style="width: auto; margin: 0; background: #1e293b;">Logout</button>
+  </div>
+</header>
+
+<div class="container">
+  <!-- AUTH SECTION -->
+  <div id="auth-section" class="grid">
+    <div class="card">
+      <h3>Login</h3>
+      <input type="text" id="login-username" placeholder="Username" />
+      <input type="password" id="login-password" placeholder="Password" />
+      <button onclick="login()">Login</button>
+    </div>
+
+    <div class="card">
+      <h3>Register Account</h3>
+      <input type="text" id="reg-username" placeholder="Username" />
+      <input type="email" id="reg-email" placeholder="Email" />
+      <input type="text" id="reg-fname" placeholder="First Name" />
+      <input type="text" id="reg-lname" placeholder="Last Name" />
+      <select id="reg-role" onchange="toggleFacultyFields()">
+        <option value="STUDENT">Student</option>
+        <option value="FACULTY">Faculty</option>
+        <option value="ADMIN">Admin</option>
+      </select>
+      <div id="faculty-extra" class="hidden">
+        <input type="text" id="reg-dept" placeholder="Department (e.g., CSE)" />
+        <input type="text" id="reg-cabin" placeholder="Cabin Number (e.g., CS-204)" />
+      </div>
+      <input type="password" id="reg-password" placeholder="Password" />
+      <button onclick="register()">Register</button>
+    </div>
+  </div>
+
+  <!-- STUDENT DASHBOARD -->
+  <div id="student-dashboard" class="hidden">
+    <div class="card">
+      <h3>Faculty Directory & Live Availability</h3>
+      <input type="text" id="dept-filter" placeholder="Filter by department (e.g., CSE)..." onkeyup="loadFaculty()" />
+      <div id="faculty-list" class="grid"></div>
+    </div>
+
+    <div class="card">
+      <h3>Book Appointment</h3>
+      <select id="book-faculty-id"></select>
+      <input type="date" id="book-date" />
+      <input type="time" id="book-time" />
+      <textarea id="book-purpose" placeholder="Reason for consultation..."></textarea>
+      <button onclick="bookAppointment()">Submit Appointment Request</button>
+    </div>
+
+    <div class="card">
+      <h3>My Appointments & Queue Tokens</h3>
+      <table>
+        <thead><tr><th>Faculty</th><th>Date & Time</th><th>Purpose</th><th>Status</th><th>Queue Token</th></tr></thead>
+        <tbody id="student-appointments"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- FACULTY DASHBOARD -->
+  <div id="faculty-dashboard" class="hidden">
+    <div class="card">
+      <h3>Update My Real-Time Availability</h3>
+      <div class="grid">
+        <select id="fac-status">
+          <option value="AVAILABLE">Available</option>
+          <option value="IN_CLASS">In Class</option>
+          <option value="BUSY">Busy</option>
+          <option value="OFFLINE">Offline</option>
+        </select>
+        <input type="text" id="fac-msg" placeholder="Status note (e.g., Free till 4 PM)" />
+        <button onclick="updateAvailability()">Update Status</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Student Appointment Requests & Queue</h3>
+      <table>
+        <thead><tr><th>Token</th><th>Student</th><th>Date & Time</th><th>Purpose</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody id="faculty-appointments"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ADMIN DASHBOARD -->
+  <div id="admin-dashboard" class="hidden">
+    <div class="card">
+      <h3>System-Wide Appointment & Queue Monitor</h3>
+      <table>
+        <thead><tr><th>Token</th><th>Student</th><th>Faculty</th><th>Dept</th><th>Date</th><th>Status</th></tr></thead>
+        <tbody id="admin-appointments"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+  const API = "http://127.0.0.1:8000/api";
+  let token = localStorage.getItem("access");
+  let currentUser = null;
+
+  function toggleFacultyFields() {
+    const role = document.getElementById("reg-role").value;
+    document.getElementById("faculty-extra").classList.toggle("hidden", role !== "FACULTY");
+  }
+
+  async function apiFetch(endpoint, method = "GET", body = null) {
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const res = await fetch(`${API}${endpoint}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : null
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      alert("Error: " + JSON.stringify(err));
+      throw new Error("API Error");
+    }
+    return res.status === 204 ? null : res.json();
+  }
+
+  async function register() {
+    const payload = {
+      username: document.getElementById("reg-username").value,
+      email: document.getElementById("reg-email").value,
+      first_name: document.getElementById("reg-fname").value,
+      last_name: document.getElementById("reg-lname").value,
+      role: document.getElementById("reg-role").value,
+      password: document.getElementById("reg-password").value,
+      department: document.getElementById("reg-dept").value,
+      cabin_number: document.getElementById("reg-cabin").value
+    };
+    await apiFetch("/accounts/register/", "POST", payload);
+    alert("Registered! Please log in.");
+  }
+
+  async function login() {
+    const data = await apiFetch("/accounts/login/", "POST", {
+      username: document.getElementById("login-username").value,
+      password: document.getElementById("login-password").value
+    });
+    token = data.access;
+    localStorage.setItem("access", token);
+    initApp();
+  }
+
+  function logout() {
+    localStorage.removeItem("access");
+    location.reload();
+  }
+
+  async function initApp() {
+    if (!token) return;
+    try {
+      currentUser = await apiFetch("/accounts/profile/");
+      document.getElementById("auth-section").classList.add("hidden");
+      document.getElementById("nav-user").classList.remove("hidden");
+      document.getElementById("user-badge").innerText = `${currentUser.username} (${currentUser.role})`;
+
+      if (currentUser.role === "STUDENT") {
+        document.getElementById("student-dashboard").classList.remove("hidden");
+        loadFaculty();
+        loadAppointments();
+      } else if (currentUser.role === "FACULTY") {
+        document.getElementById("faculty-dashboard").classList.remove("hidden");
+        loadAppointments();
+      } else if (currentUser.role === "ADMIN") {
+        document.getElementById("admin-dashboard").classList.remove("hidden");
+        loadAppointments();
+      }
+    } catch (e) { logout(); }
+  }
+
+  async function loadFaculty() {
+    const dept = document.getElementById("dept-filter").value;
+    const faculty = await apiFetch(`/accounts/faculty/?department=${dept}`);
+    const availabilities = await apiFetch("/availability/");
+    const availMap = {};
+    availabilities.forEach(a => availMap[a.username] = a);
+
+    const list = document.getElementById("faculty-list");
+    const select = document.getElementById("book-faculty-id");
+    list.innerHTML = "";
+    select.innerHTML = "";
+
+    faculty.forEach(f => {
+      const av = availMap[f.username] || { status: "OFFLINE", message: "" };
+      list.innerHTML += `
+        <div class="card" style="border: 1px solid #e2e8f0; margin:0;">
+          <h4>Prof. ${f.first_name} ${f.last_name}</h4>
+          <p><strong>Dept:</strong> ${f.department || 'N/A'} | <strong>Cabin:</strong> ${f.cabin_number || 'N/A'}</p>
+          <span class="badge ${av.status}">${av.status}</span>
+          <p><small>${av.message || ''}</small></p>
+        </div>`;
+      select.innerHTML += `<option value="${f.id}">Prof. ${f.first_name} ${f.last_name} (${f.department})</option>`;
+    });
+  }
+
+  async function bookAppointment() {
+    await apiFetch("/appointments/", "POST", {
+      faculty: document.getElementById("book-faculty-id").value,
+      date: document.getElementById("book-date").value,
+      time_slot: document.getElementById("book-time").value,
+      purpose: document.getElementById("book-purpose").value
+    });
+    alert("Appointment requested!");
+    loadAppointments();
+  }
+
+  async function updateAvailability() {
+    await apiFetch("/availability/update/", "PATCH", {
+      status: document.getElementById("fac-status").value,
+      message: document.getElementById("fac-msg").value
+    });
+    alert("Live availability updated!");
+  }
+
+  async function updateAppointmentStatus(id, status) {
+    await apiFetch(`/appointments/${id}/`, "PATCH", { status });
+    loadAppointments();
+  }
+
+  async function loadAppointments() {
+    const appts = await apiFetch("/appointments/");
+    if (currentUser.role === "STUDENT") {
+      document.getElementById("student-appointments").innerHTML = appts.map(a => `
+        <tr>
+          <td>Prof. ${a.faculty_name} (${a.faculty_cabin || '-'})</td>
+          <td>${a.date} at ${a.time_slot}</td>
+          <td>${a.purpose}</td>
+          <td><span class="badge ${a.status}">${a.status}</span></td>
+          <td><strong>${a.queue_token ? '#' + a.queue_token : '-'}</strong></td>
+        </tr>`).join("");
+    } else if (currentUser.role === "FACULTY") {
+      document.getElementById("faculty-appointments").innerHTML = appts.map(a => `
+        <tr>
+          <td><strong>${a.queue_token ? '#' + a.queue_token : '-'}</strong></td>
+          <td>${a.student_name || a.student_username}</td>
+          <td>${a.date} at ${a.time_slot}</td>
+          <td>${a.purpose}</td>
+          <td><span class="badge ${a.status}">${a.status}</span></td>
+          <td>
+            ${a.status === 'PENDING' ? `
+              <button class="success" style="width:auto; padding:0.3rem 0.6rem;" onclick="updateAppointmentStatus(${a.id}, 'ACCEPTED')">Accept</button>
+              <button class="danger" style="width:auto; padding:0.3rem 0.6rem;" onclick="updateAppointmentStatus(${a.id}, 'REJECTED')">Reject</button>
+            ` : ''}
+            ${a.status === 'ACCEPTED' ? `
+              <button class="secondary" style="width:auto; padding:0.3rem 0.6rem;" onclick="updateAppointmentStatus(${a.id}, 'COMPLETED')">Complete</button>
+            ` : ''}
+          </td>
+        </tr>`).join("");
+    } else if (currentUser.role === "ADMIN") {
+      document.getElementById("admin-appointments").innerHTML = appts.map(a => `
+        <tr>
+          <td>${a.queue_token ? '#' + a.queue_token : '-'}</td>
+          <td>${a.student_username}</td>
+          <td>${a.faculty_name}</td>
+          <td>${a.faculty_department}</td>
+          <td>${a.date}</td>
+          <td><span class="badge ${a.status}">${a.status}</span></td>
+        </tr>`).join("");
+    }
+  }
+
+  initApp();
+</script>
+</body>
+</html>
