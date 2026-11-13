@@ -76,18 +76,32 @@ A record is created automatically for every faculty member (default `OFFLINE`).
 Positions are recomputed automatically on create, status change and cancel; finished
 (REJECTED/COMPLETED) appointments have position `0`.
 
-## "Real-time" updates
+## Real-Time Events (Django Channels & WebSockets)
 
-The API is polling-friendly rather than push-based (no websockets). Availability and
-appointment lists accept `?since=<ISO 8601>` and return only records changed after that
-time, so the frontend can poll cheaply, e.g. every 5–10 s:
+FacultyConnect uses **Django Channels** and **WebSockets** for push-based, real-time event delivery powered by **Daphne**.
 
+### WebSocket Endpoint: `/ws/events/?token=<access_token>`
+
+Clients connect using their SimpleJWT access token either via query string (`?token=...`) or `Authorization: Bearer <token>` header.
+
+#### Real-Time Event Types:
+- `availability_updated`: Broadcast to all connected users when any faculty member updates their availability status or note.
+- `appointment_created`: Sent to student, faculty, and admins immediately when a visit is booked.
+- `appointment_updated`: Sent when an appointment status changes (`APPROVED`, `REJECTED`, `COMPLETED`) or is edited.
+- `appointment_deleted`: Sent when a visit is cancelled by a student or deleted by an admin.
+- `queue_updated`: Broadcasts the faculty member's updated queue length.
+- `my_queue_position_updated`: Directly notifies students when their position in the queue advances (e.g. "You are next in line!").
+
+### Channel Layer Configuration
+- **Local development (default):** Zero setup required. Uses Django Channels' built-in `InMemoryChannelLayer`.
+- **Production / Multi-worker:** Set environment variable `REDIS_URL` or `CHANNEL_LAYER_REDIS_URL` (e.g. `redis://localhost:6379/0`) to enable `channels-redis`.
+
+### Resilient Polling Fallback
+The REST API continues to support `?since=<ISO 8601>` filtering for availability and appointments:
 ```
 GET /api/availability/?since=2026-11-13T10:30:00Z
 ```
-
-(URL-encode `+` in offsets as `%2B`, or use `Z`.) Django Channels/websockets can be added
-later without changing the data model.
+The frontend automatically uses WebSockets for instant updates while maintaining a relaxed polling fallback if disconnected.
 
 
 ## Logins (created by `seed_users`)

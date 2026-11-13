@@ -91,6 +91,56 @@ Pages.desk = async function (ctx) {
     saveAvailability({ message: text }, text ? 'Note saved.' : 'Note cleared.');
   });
 
+  // WebSocket Real-time event handlers for faculty desk
+  ctx.onRealtime('appointment_created', (a) => {
+    if (a.faculty === user.id) {
+      if (!appts.some((x) => x.id === a.id)) {
+        appts.push(a);
+        toast(`New visit request from ${a.student_name || a.student_username}`);
+        drawQueue();
+        ctx.markFresh();
+      }
+    }
+  });
+
+  ctx.onRealtime('appointment_updated', (a) => {
+    if (a.faculty === user.id) {
+      const idx = appts.findIndex((x) => x.id === a.id);
+      if (idx >= 0) appts[idx] = a;
+      else appts.push(a);
+      drawQueue();
+      ctx.markFresh();
+    }
+  });
+
+  ctx.onRealtime('appointment_deleted', (info) => {
+    if (info.faculty === user.id) {
+      appts = appts.filter((x) => x.id !== info.id);
+      toast('A student cancelled their visit request.');
+      drawQueue();
+      ctx.markFresh();
+    }
+  });
+
+  ctx.onRealtime('queue_updated', async (info) => {
+    if (info.faculty_id === user.id) {
+      try {
+        appts = await API.appointments();
+        drawQueue();
+        ctx.markFresh();
+      } catch {}
+    }
+  });
+
+  ctx.onRealtime('availability_updated', (c) => {
+    if (c.faculty === user.id) {
+      me = c;
+      $('#note').value = me.message || '';
+      drawStatus();
+      ctx.markFresh();
+    }
+  });
+
   ctx.poll(async () => { appts = await API.appointments(); drawQueue(); ctx.markFresh(); });
   ctx.markFresh();
 };
@@ -140,6 +190,33 @@ Pages.history = async function (ctx) {
     try { await changeStatus(a.id, st.dataset.to, a.student_name || a.student_username); appts = await API.appointments(); draw(); }
     catch (ex) { toast(ex.message, 'err'); st.disabled = false; }
   });
+  // WebSocket Real-time event handlers for faculty history
+  ctx.onRealtime('appointment_created', (a) => {
+    if (a.faculty === user.id && !appts.some((x) => x.id === a.id)) {
+      appts.unshift(a);
+      draw();
+      ctx.markFresh();
+    }
+  });
+
+  ctx.onRealtime('appointment_updated', (a) => {
+    if (a.faculty === user.id) {
+      const idx = appts.findIndex((x) => x.id === a.id);
+      if (idx >= 0) appts[idx] = a;
+      else appts.unshift(a);
+      draw();
+      ctx.markFresh();
+    }
+  });
+
+  ctx.onRealtime('appointment_deleted', (info) => {
+    if (info.faculty === user.id) {
+      appts = appts.filter((x) => x.id !== info.id);
+      draw();
+      ctx.markFresh();
+    }
+  });
+
   ctx.poll(async () => { appts = await API.appointments(); draw(); ctx.markFresh(); });
   ctx.markFresh();
 };

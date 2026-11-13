@@ -15,6 +15,11 @@ from .serializers import (
     AppointmentStudentUpdateSerializer,
 )
 from .services import recompute_queue
+from realtime.events import (
+    broadcast_appointment_created,
+    broadcast_appointment_updated,
+    broadcast_appointment_deleted,
+)
 
 User = get_user_model()
 
@@ -58,6 +63,7 @@ class AppointmentListCreateView(generics.ListCreateAPIView):
         appointment = serializer.save(student=self.request.user)
         recompute_queue(appointment.faculty)
         appointment.refresh_from_db()
+        broadcast_appointment_created(appointment)
 
 
 class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -90,6 +96,7 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
         appointment = serializer.save()
         recompute_queue(appointment.faculty)
         appointment.refresh_from_db()
+        broadcast_appointment_updated(appointment)
         return Response(
             AppointmentSerializer(appointment, context=self.get_serializer_context()).data
         )
@@ -105,8 +112,12 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
         if role == User.Role.STUDENT and instance.status not in Appointment.ACTIVE_STATUSES:
             raise PermissionDenied('Only active appointments can be cancelled.')
         faculty = instance.faculty
+        appt_id = instance.id
+        student_id = instance.student_id
+        faculty_id = faculty.id
         instance.delete()
         recompute_queue(faculty)
+        broadcast_appointment_deleted(appt_id, faculty_id, student_id)
         return Response(status=204)
 
 

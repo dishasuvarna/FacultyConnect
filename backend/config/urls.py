@@ -12,6 +12,7 @@ def api_root(request):
             'accounts': '/api/accounts/',
             'availability': '/api/availability/',
             'appointments': '/api/appointments/',
+            'websocket_events': '/ws/events/',
         },
     })
 

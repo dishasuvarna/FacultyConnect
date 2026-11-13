@@ -1,5 +1,6 @@
 from django.db import transaction
 from django.utils import timezone
+from realtime.events import broadcast_queue_updated
 
 from .models import Appointment
 
@@ -36,3 +37,13 @@ def recompute_queue(faculty):
         .exclude(queue_position=0)
         .update(queue_position=0, updated_at=now)
     )
+
+    # Broadcast real-time queue length and student queue positions
+    positions = {
+        appt.student_id: {
+            'appointment_id': appt.id,
+            'queue_position': appt.queue_position,
+        }
+        for appt in active
+    }
+    broadcast_queue_updated(faculty.id, len(active), positions)

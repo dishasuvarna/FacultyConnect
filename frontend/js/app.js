@@ -44,7 +44,13 @@ function buildShell(user) {
       </main>
       <nav class="bottom-nav" aria-label="Main">${links(20)}</nav>
     </div>`;
-  const out = () => { Auth.clear(); shellFor = null; location.hash = ''; mount(); };
+  const out = () => {
+    if (typeof Realtime !== 'undefined') Realtime.disconnect();
+    Auth.clear();
+    shellFor = null;
+    location.hash = '';
+    mount();
+  };
   document.getElementById('logout').addEventListener('click', out);
   document.getElementById('logout-m').addEventListener('click', out);
   refreshUser();
@@ -64,6 +70,7 @@ async function mount() {
   const user = Auth.user;
 
   if (!user || !Auth.access) {
+    if (typeof Realtime !== 'undefined') Realtime.disconnect();
     shellFor = null;
     renderLogin(() => { location.hash = `#/${HOME[Auth.user.role]}`; mount(); });
     return;
@@ -73,6 +80,9 @@ async function mount() {
   if (!allowed.includes(route)) { location.hash = `#/${HOME[user.role]}`; return; } // hashchange re-mounts
 
   if (shellFor !== user.username) buildShell(user);
+  if (typeof Realtime !== 'undefined' && !Realtime.isConnected()) {
+    Realtime.connect();
+  }
   document.querySelectorAll('[data-path]').forEach((a) => (a.dataset.path === route ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
 
   const holder = document.createElement('div');
@@ -83,16 +93,37 @@ async function mount() {
     refreshUser,
     markFresh() {
       const el = document.getElementById('live-text');
-      if (el) el.textContent = `Live, updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+      if (el) {
+        const isWs = typeof Realtime !== 'undefined' && Realtime.isConnected();
+        const mode = isWs ? '⚡ WebSocket Live' : 'Polling';
+        el.textContent = `${mode}, updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+      }
+    },
+    onRealtime(event, fn) {
+      if (typeof Realtime === 'undefined') return () => {};
+      const unsub = Realtime.on(event, (...args) => {
+        if (token !== routeToken) return;
+        fn(...args);
+      });
+      cleanups.push(unsub);
+      return unsub;
     },
     poll(fn, ms = FC_CONFIG.POLL_MS) {
       const id = setInterval(() => {
         if (document.hidden || token !== routeToken) return;
+        // When websocket is active, poll less frequently as background reconciliation
+        if (typeof Realtime !== 'undefined' && Realtime.isConnected() && Math.random() > 0.25) return;
         fn().catch(() => { /* a missed poll is fine, the next one retries */ });
       }, ms);
       cleanups.push(() => clearInterval(id));
     },
   };
+
+  // Re-render live indicator whenever websocket connects or disconnects
+  if (typeof Realtime !== 'undefined') {
+    const unsubStatus = Realtime.on('connection_changed', () => ctx.markFresh());
+    cleanups.push(unsubStatus);
+  }
   try { await Pages[route](ctx); }
   catch (e) { holder.innerHTML = errorBox(e.message); }
   window.scrollTo(0, 0);

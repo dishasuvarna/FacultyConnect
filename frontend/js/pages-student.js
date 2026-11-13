@@ -109,6 +109,46 @@ Pages.board = async function (ctx) {
     });
   }
 
+  // WebSocket Real-time event handlers for board
+  ctx.onRealtime('availability_updated', (c) => {
+    const i = list.findIndex((f) => f.faculty === c.faculty);
+    if (i < 0) {
+      list.push(c);
+    } else {
+      if (list[i].status !== c.status || list[i].message !== c.message) {
+        flash.add(c.faculty);
+        setTimeout(() => {
+          flash.delete(c.faculty);
+          if (!Modal.el?.open) draw();
+        }, 2000);
+      }
+      list[i] = c;
+    }
+    if (!Modal.el?.open) draw();
+    ctx.markFresh();
+  });
+
+  ctx.onRealtime('appointment_created', (a) => {
+    if (a.student === ctx.user.id) {
+      mine = mine.filter((x) => x.id !== a.id).concat([a]);
+      if (!Modal.el?.open) draw();
+    }
+  });
+
+  ctx.onRealtime('appointment_updated', (a) => {
+    if (a.student === ctx.user.id) {
+      mine = mine.map((x) => (x.id === a.id ? a : x));
+      if (!Modal.el?.open) draw();
+    }
+  });
+
+  ctx.onRealtime('appointment_deleted', (info) => {
+    if (info.student === ctx.user.id) {
+      mine = mine.filter((x) => x.id !== info.id);
+      if (!Modal.el?.open) draw();
+    }
+  });
+
   ctx.poll(async () => {
     const latest = list.reduce((m, f) => (f.updated_at > m ? f.updated_at : m), '');
     const [changes, appts] = await Promise.all([API.availability(latest ? { since: latest } : {}), API.appointments()]);
@@ -221,6 +261,55 @@ Pages.tickets = async function (ctx) {
         },
       });
     }
+  });
+
+  // WebSocket Real-time event handlers for tickets
+  ctx.onRealtime('appointment_updated', (a) => {
+    const idx = appts.findIndex((x) => x.id === a.id);
+    if (idx >= 0) {
+      const prev = appts[idx];
+      appts[idx] = a;
+      if (prev.status !== a.status) {
+        if (a.status === 'APPROVED') toast(`Your visit request with ${a.faculty_name} was approved!`);
+        else if (a.status === 'REJECTED') toast(`Your visit request with ${a.faculty_name} was rejected.`, 'err');
+        else if (a.status === 'COMPLETED') toast(`Your visit with ${a.faculty_name} was marked complete.`);
+      }
+      draw();
+      ctx.markFresh();
+    }
+  });
+
+  ctx.onRealtime('appointment_deleted', (info) => {
+    appts = appts.filter((x) => x.id !== info.id);
+    draw();
+    ctx.markFresh();
+  });
+
+  ctx.onRealtime('my_queue_position_updated', (info) => {
+    const a = appts.find((x) => x.id === info.appointment_id || (x.faculty === info.faculty_id && isActive(x)));
+    if (a) {
+      a.queue_position = info.queue_position;
+      if (info.queue_position === 1) toast(`You are next in line for ${a.faculty_name}!`);
+    }
+    if (queues.has(info.faculty_id)) {
+      queues.set(info.faculty_id, { ...(queues.get(info.faculty_id) || {}), queue_length: info.queue_length });
+    }
+    draw();
+    ctx.markFresh();
+  });
+
+  ctx.onRealtime('queue_updated', (info) => {
+    if (queues.has(info.faculty_id)) {
+      queues.set(info.faculty_id, { ...(queues.get(info.faculty_id) || {}), queue_length: info.queue_length });
+      draw();
+      ctx.markFresh();
+    }
+  });
+
+  ctx.onRealtime('availability_updated', (c) => {
+    avail.set(c.faculty, c);
+    draw();
+    ctx.markFresh();
   });
 
   ctx.poll(async () => {

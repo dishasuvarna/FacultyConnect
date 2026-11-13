@@ -46,6 +46,45 @@ Pages.overview = async function (ctx) {
       </section>`;
   }
   draw();
+  // WebSocket Real-time event handlers for admin overview
+  ctx.onRealtime('availability_updated', (c) => {
+    const idx = av.findIndex((x) => x.faculty === c.faculty);
+    if (idx >= 0) av[idx] = c;
+    else av.push(c);
+    draw();
+    ctx.markFresh();
+  });
+
+  ctx.onRealtime('appointment_created', (a) => {
+    if (!appts.some((x) => x.id === a.id)) {
+      appts.unshift(a);
+      draw();
+      ctx.markFresh();
+    }
+  });
+
+  ctx.onRealtime('appointment_updated', (a) => {
+    const idx = appts.findIndex((x) => x.id === a.id);
+    if (idx >= 0) appts[idx] = a;
+    else appts.unshift(a);
+    draw();
+    ctx.markFresh();
+  });
+
+  ctx.onRealtime('appointment_deleted', (info) => {
+    appts = appts.filter((x) => x.id !== info.id);
+    draw();
+    ctx.markFresh();
+  });
+
+  ctx.onRealtime('queue_updated', async () => {
+    try {
+      appts = await API.appointments();
+      draw();
+      ctx.markFresh();
+    } catch {}
+  });
+
   ctx.poll(async () => { [av, appts] = await Promise.all([API.availability(), API.appointments()]); draw(); ctx.markFresh(); });
   ctx.markFresh();
 };
@@ -98,6 +137,45 @@ Pages.directory = async function (ctx) {
         <div class="modal-actions"><button class="btn" data-close>Close</button></div>`, { wide: true });
     } catch (ex) { toast(ex.message, 'err'); }
   });
+  // WebSocket Real-time event handlers for admin overview
+  ctx.onRealtime('availability_updated', (c) => {
+    const idx = av.findIndex((x) => x.faculty === c.faculty);
+    if (idx >= 0) av[idx] = c;
+    else av.push(c);
+    draw();
+    ctx.markFresh();
+  });
+
+  ctx.onRealtime('appointment_created', (a) => {
+    if (!appts.some((x) => x.id === a.id)) {
+      appts.unshift(a);
+      draw();
+      ctx.markFresh();
+    }
+  });
+
+  ctx.onRealtime('appointment_updated', (a) => {
+    const idx = appts.findIndex((x) => x.id === a.id);
+    if (idx >= 0) appts[idx] = a;
+    else appts.unshift(a);
+    draw();
+    ctx.markFresh();
+  });
+
+  ctx.onRealtime('appointment_deleted', (info) => {
+    appts = appts.filter((x) => x.id !== info.id);
+    draw();
+    ctx.markFresh();
+  });
+
+  ctx.onRealtime('queue_updated', async () => {
+    try {
+      appts = await API.appointments();
+      draw();
+      ctx.markFresh();
+    } catch {}
+  });
+
   ctx.poll(async () => { [av, appts] = await Promise.all([API.availability(), API.appointments()]); draw(); ctx.markFresh(); });
   ctx.markFresh();
 };
@@ -156,6 +234,37 @@ Pages.appointments = async function (ctx) {
       appts = await API.appointments(); draw();
     } catch (ex) { toast(ex.message, 'err'); btn.disabled = false; }
   });
+  // WebSocket Real-time event handlers for all appointments
+  ctx.onRealtime('appointment_created', (a) => {
+    if (!appts.some((x) => x.id === a.id)) {
+      appts.unshift(a);
+      if (!Modal.el?.open) draw();
+      ctx.markFresh();
+    }
+  });
+
+  ctx.onRealtime('appointment_updated', (a) => {
+    const idx = appts.findIndex((x) => x.id === a.id);
+    if (idx >= 0) appts[idx] = a;
+    else appts.unshift(a);
+    if (!Modal.el?.open) draw();
+    ctx.markFresh();
+  });
+
+  ctx.onRealtime('appointment_deleted', (info) => {
+    appts = appts.filter((x) => x.id !== info.id);
+    if (!Modal.el?.open) draw();
+    ctx.markFresh();
+  });
+
+  ctx.onRealtime('queue_updated', async () => {
+    try {
+      appts = await API.appointments();
+      if (!Modal.el?.open) draw();
+      ctx.markFresh();
+    } catch {}
+  });
+
   ctx.poll(async () => { if (Modal.el?.open) return; appts = await API.appointments(); draw(); ctx.markFresh(); });
   ctx.markFresh();
 };
