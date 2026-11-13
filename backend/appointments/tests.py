@@ -1,0 +1,228 @@
+from datetime import timedelta
+
+from django.urls import reverse
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from appointments.models import Appointment
+
+PW = 'Str0ng-Passw0rd!'
+
+
+def future(hours=24):
+    return (timezone.now() + timedelta(hours=hours)).isoformat()
+
+
+class AppointmentBase(APITestCase):
+    def setUp(self):
+        self.prof = User.objects.create_user('prof', password=PW, role='FACULTY', department='CSE')
+        self.prof2 = User.objects.create_user('prof2', password=PW, role='FACULTY', department='CSE')
+        self.s1 = User.objects.create_user('s1', password=PW)
+        self.s2 = User.objects.create_user('s2', password=PW)
+        self.s3 = User.objects.create_user('s3', password=PW)
+        self.admin = User.objects.create_superuser('root', password=PW)
+
+    def book(self, student, faculty=None, **extra):
+        self.client.force_authenticate(student)
+        data = {'faculty': (faculty or self.prof).id, 'requested_time': future(), 'reason': 'Doubt'}
+        data.update(extra)
+        return self.client.post(reverse('appointment-list-create'), data, format='json')
+
+    def patch(self, user, appt_id, data):
+        self.client.force_authenticate(user)
+        return self.client.patch(reverse('appointment-detail', args=[appt_id]), data, format='json')
+
+
+class CreateTests(AppointmentBase):
+    def test_student_creates_and_queue_positions_increment(self):
+        r1 = self.book(self.s1)
+        r2 = self.book(self.s2)
+        self.assertEqual(r1.status_code, 201)
+        self.assertEqual(r1.data['queue_position'], 1)
+        self.assertEqual(r1.data['status'], 'PENDING')
+        self.assertEqual(r2.data['queue_position'], 2)
+
+    def test_queues_are_per_faculty(self):
+        self.book(self.s1, self.prof)
+        r = self.book(self.s2, self.prof2)
+        self.assertEqual(r.data['queue_position'], 1)
+
+    def test_faculty_cannot_create(self):
+        r = self.book(self.prof, self.prof2)
+        self.assertEqual(r.status_code, 403)
+
+    def test_cannot_book_non_faculty(self):
+        r = self.book(self.s1, self.s2)
+        self.assertEqual(r.status_code, 400)
+
+    def test_cannot_book_past_time(self):
+        r = self.book(self.s1, requested_time=future(-5))
+        self.assertEqual(r.status_code, 400)
+
+    def test_no_duplicate_active_booking_with_same_faculty(self):
+        self.book(self.s1)
+        r = self.book(self.s1)
+        self.assertEqual(r.status_code, 400)
+
+    def test_student_cannot_set_status_on_create(self):
+        r = self.book(self.s1, status='APPROVED', queue_position=99)
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data['status'], 'PENDING')
+        self.assertEqual(r.data['queue_position'], 1)
+
+
+class VisibilityAndPermissionTests(AppointmentBase):
+    def setUp(self):
+        super().setUp()
+        self.appt = self.book(self.s1).data['id']
+
+    def test_other_student_cannot_see_or_modify(self):
+        self.client.force_authenticate(self.s2)
+        url = reverse('appointment-detail', args=[self.appt])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.patch(url, {'reason': 'x'}, format='json').status_code, 404)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+
+    def test_other_faculty_cannot_approve(self):
+        r = self.patch(self.prof2, self.appt, {'status': 'APPROVED'})
+        self.assertEqual(r.status_code, 404)
+
+    def test_lists_are_scoped_by_role(self):
+        self.book(self.s2, self.prof2)
+        self.client.force_authenticate(self.s1)
+        self.assertEqual(len(self.client.get(reverse('appointment-list-create')).data), 1)
+        self.client.force_authenticate(self.prof)
+        self.assertEqual(len(self.client.get(reverse('appointment-list-create')).data), 1)
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(len(self.client.get(reverse('appointment-list-create')).data), 2)
+
+    def test_faculty_cannot_delete(self):
+        self.client.force_authenticate(self.prof)
+        r = self.client.delete(reverse('appointment-detail', args=[self.appt]))
+        self.assertEqual(r.status_code, 403)
+
+
+class ApprovalFlowTests(AppointmentBase):
+    def setUp(self):
+        super().setUp()
+        self.a1 = self.book(self.s1).data['id']
+        self.a2 = self.book(self.s2).data['id']
+        self.a3 = self.book(self.s3).data['id']
+
+    def pos(self, appt_id):
+        return Appointment.objects.get(pk=appt_id).queue_position
+
+    def test_faculty_approves(self):
+        r = self.patch(self.prof, self.a1, {'status': 'APPROVED'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data['status'], 'APPROVED')
+        self.assertEqual(self.pos(self.a1), 1)
+
+    def test_rejecting_moves_everyone_up(self):
+        r = self.patch(self.prof, self.a1, {'status': 'REJECTED'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data['queue_position'], 0)
+        self.assertEqual(self.pos(self.a2), 1)
+        self.assertEqual(self.pos(self.a3), 2)
+
+    def test_completing_moves_everyone_up(self):
+        self.patch(self.prof, self.a1, {'status': 'APPROVED'})
+        self.patch(self.prof, self.a1, {'status': 'COMPLETED'})
+        self.assertEqual(self.pos(self.a1), 0)
+        self.assertEqual(self.pos(self.a2), 1)
+        self.assertEqual(self.pos(self.a3), 2)
+
+    def test_invalid_transitions_rejected(self):
+        self.assertEqual(self.patch(self.prof, self.a1, {'status': 'COMPLETED'}).status_code, 400)
+        self.patch(self.prof, self.a1, {'status': 'REJECTED'})
+        self.assertEqual(self.patch(self.prof, self.a1, {'status': 'APPROVED'}).status_code, 400)
+
+    def test_unknown_status_rejected(self):
+        self.assertEqual(self.patch(self.prof, self.a1, {'status': 'MAYBE'}).status_code, 400)
+
+    def test_faculty_cannot_edit_other_fields(self):
+        r = self.patch(self.prof, self.a1, {'status': 'APPROVED', 'reason': 'hacked'})
+        self.assertEqual(r.status_code, 400)
+
+    def test_student_cannot_change_status(self):
+        r = self.patch(self.s1, self.a1, {'status': 'APPROVED'})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(Appointment.objects.get(pk=self.a1).status, 'PENDING')
+
+    def test_student_can_edit_reason_while_pending_only(self):
+        r = self.patch(self.s1, self.a1, {'reason': 'Updated reason'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data['reason'], 'Updated reason')
+        self.patch(self.prof, self.a1, {'status': 'APPROVED'})
+        r = self.patch(self.s1, self.a1, {'reason': 'Too late'})
+        self.assertEqual(r.status_code, 400)
+
+    def test_student_cancel_recomputes_queue(self):
+        self.client.force_authenticate(self.s1)
+        r = self.client.delete(reverse('appointment-detail', args=[self.a1]))
+        self.assertEqual(r.status_code, 204)
+        self.assertEqual(self.pos(self.a2), 1)
+        self.assertEqual(self.pos(self.a3), 2)
+
+    def test_student_cannot_delete_finished_appointment(self):
+        self.patch(self.prof, self.a1, {'status': 'REJECTED'})
+        self.client.force_authenticate(self.s1)
+        r = self.client.delete(reverse('appointment-detail', args=[self.a1]))
+        self.assertEqual(r.status_code, 403)
+
+    def test_admin_can_delete_any(self):
+        self.client.force_authenticate(self.admin)
+        r = self.client.delete(reverse('appointment-detail', args=[self.a2]))
+        self.assertEqual(r.status_code, 204)
+        self.assertEqual(self.pos(self.a3), 2)
+
+    def test_since_filter(self):
+        self.client.force_authenticate(self.prof)
+        far = (timezone.now() + timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        r = self.client.get(reverse('appointment-list-create'), {'since': far})
+        self.assertEqual(len(r.data), 0)
+        near = (timezone.now() - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        r = self.client.get(reverse('appointment-list-create'), {'since': near})
+        self.assertEqual(len(r.data), 3)
+
+
+class QueueEndpointTests(AppointmentBase):
+    def setUp(self):
+        super().setUp()
+        self.book(self.s1)
+        self.a2 = self.book(self.s2).data['id']
+
+    def test_faculty_sees_full_queue(self):
+        self.client.force_authenticate(self.prof)
+        r = self.client.get(reverse('queue-own'))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data['queue_length'], 2)
+        self.assertEqual([a['student_username'] for a in r.data['queue']], ['s1', 's2'])
+
+    def test_student_sees_only_length_and_own_position(self):
+        self.client.force_authenticate(self.s2)
+        r = self.client.get(reverse('queue-faculty', args=[self.prof.id]))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data['queue_length'], 2)
+        self.assertEqual(r.data['my_position'], 2)
+        self.assertEqual(r.data['my_appointment_id'], self.a2)
+        self.assertNotIn('queue', r.data)
+
+    def test_student_not_in_queue_gets_none(self):
+        self.client.force_authenticate(self.s3)
+        r = self.client.get(reverse('queue-faculty', args=[self.prof.id]))
+        self.assertIsNone(r.data['my_position'])
+
+    def test_admin_sees_full_queue(self):
+        self.client.force_authenticate(self.admin)
+        r = self.client.get(reverse('queue-faculty', args=[self.prof.id]))
+        self.assertEqual(len(r.data['queue']), 2)
+
+    def test_queue_own_requires_faculty(self):
+        self.client.force_authenticate(self.s1)
+        self.assertEqual(self.client.get(reverse('queue-own')).status_code, 400)
+
+    def test_unknown_faculty_404(self):
+        self.client.force_authenticate(self.s1)
+        self.assertEqual(self.client.get(reverse('queue-faculty', args=[self.s2.id])).status_code, 404)
