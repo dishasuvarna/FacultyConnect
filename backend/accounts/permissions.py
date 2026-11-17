@@ -11,3 +11,13 @@ class IsFaculty(BasePermission):
         return bool(
             user and user.is_authenticated and user.role == User.Role.FACULTY
         )
+
+
+class IsAdmin(BasePermission):
+    message = 'Only administrators can perform this action.'
+
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(
+            user and user.is_authenticated and (user.role == User.Role.ADMIN or user.is_superuser)
+        )

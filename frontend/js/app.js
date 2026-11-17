@@ -13,6 +13,7 @@ const NAV = {
   ADMIN: [
     { path: 'overview', label: 'Overview', icon: 'dashboard' },
     { path: 'directory', label: 'Faculty', icon: 'users' },
+    { path: 'students', label: 'Students', icon: 'board' },
     { path: 'appointments', label: 'Appointments', icon: 'queue' },
     { path: 'profile', label: 'Profile', icon: 'user' },
   ],

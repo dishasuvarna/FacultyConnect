@@ -109,4 +109,10 @@ const API = {
   updateAppointment: (id, d) => request(`/appointments/${id}/`, { method: 'PATCH', body: d }),
   deleteAppointment: (id) => request(`/appointments/${id}/`, { method: 'DELETE' }),
   queue: (facultyId) => request(facultyId ? `/appointments/queue/${facultyId}/` : '/appointments/queue/'),
+
+  // Admin user management
+  users: (p) => request(`/accounts/users/${qs(p)}`),
+  createUser: (d) => request('/accounts/users/', { method: 'POST', body: d }),
+  updateUser: (id, d) => request(`/accounts/users/${id}/`, { method: 'PATCH', body: d }),
+  deleteUser: (id) => request(`/accounts/users/${id}/`, { method: 'DELETE' }),
 };

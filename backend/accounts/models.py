@@ -1,3 +1,4 @@
+import re
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -15,6 +16,9 @@ class User(AbstractUser):
     department = models.CharField(max_length=100, blank=True, null=True)
     cabin_number = models.CharField(max_length=50, blank=True, null=True)
     designation = models.CharField(max_length=100, blank=True, null=True)
+    vtu_id = models.CharField(max_length=50, blank=True, null=True)
+    sem = models.IntegerField(blank=True, null=True)
+    aadhaar_number = models.CharField(max_length=20, blank=True, null=True)
 
     def clean(self):
         super().clean()
@@ -27,6 +31,14 @@ class User(AbstractUser):
         # Superusers (created via `createsuperuser`) are always ADMIN role.
         if self.is_superuser:
             self.role = self.Role.ADMIN
+        if self.role == self.Role.FACULTY:
+            if self.vtu_id:
+                self.vtu_id = self.vtu_id.strip().upper()
+                if not self.username:
+                    self.username = self.vtu_id
+        if self.aadhaar_number:
+            self.aadhaar_number = re.sub(r'\s+', '', str(self.aadhaar_number))
+
         self.full_clean()
         super().save(*args, **kwargs)
 

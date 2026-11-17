@@ -1,8 +1,8 @@
-/* Sign-in screen. Students use their USN, faculty and admin use the ID they were given. */
+/* Sign-in screen. Students use their USN, faculty use their VTU ID, and admin uses their Admin ID. */
 const ROLE_FORM = {
-  STUDENT: { idLabel: 'USN', placeholder: '4CB24CS001', hint: 'First sign-in: use your 12-digit Aadhaar number. Spaces are fine.' },
-  FACULTY: { idLabel: 'Faculty ID', placeholder: 'FAC1234', hint: 'First sign-in: use your 12-digit Aadhaar number. Spaces are fine.' },
-  ADMIN: { idLabel: 'Admin ID', placeholder: 'ADM1234', hint: 'Use the admin password you were given.' },
+  STUDENT: { idLabel: 'USN', placeholder: '4CB24CS001', hint: 'Sign in with your USN and 12-digit Aadhaar number. Spaces are fine.' },
+  FACULTY: { idLabel: 'VTU ID', placeholder: '4CBCS0003227', hint: 'Sign in with your VTU ID and 12-digit Aadhaar number. Spaces are fine.' },
+  ADMIN: { idLabel: 'Admin ID', placeholder: 'ADM2026', hint: 'Use the admin password you were given.' },
 };
 
 function renderLogin(onSuccess) {

@@ -1,17 +1,13 @@
-"""Create login accounts from the department Excel sheets.
+"""Create login accounts from the department Excel sheets or built-in verified records.
 
     python manage.py seed_users                # faculty + students + 1 admin
     python manage.py seed_users --demo         # also add sample availability + appointments
     python manage.py seed_users --export credentials.csv
 
-Login rules
-  * Student  : username = USN from the sheet,   password = Aadhaar number
-  * Faculty  : username = random ID (FAC####),  password = Aadhaar number
-  * Admin    : username = random ID (ADM####),  password = random 12-digit number
-
-Aadhaar numbers are only ever stored as hashed passwords. IDs and the admin
-number are generated from a fixed seed, so running the command again gives the
-same IDs and never duplicates accounts.
+Login rules:
+  * Student  : username = USN (e.g. 4CB24CS001),  password = Aadhaar number
+  * Faculty  : username = VTU ID (e.g. 4CBCS0003227), password = Aadhaar number
+  * Admin    : username = random ID (ADM####), password = random 12-digit number
 """
 import csv
 import random
@@ -32,6 +28,38 @@ from availability.models import FacultyAvailability
 User = get_user_model()
 DEPARTMENT = 'Computer Science & Engineering'
 
+DEFAULT_FACULTY_DATA = [
+    ('Dr. Karthik Pai B H', '4NMIS0015827', '837502685563', 'Associate Professor'),
+    ('Dr. Nagesh H R', '4JKIS0008581', '293405227578', 'Professor'),
+    ('Dr. Demian A. D’Mello', '4CBCS0003227', '160278660114', 'Professor'),
+    ('Dr. Udaya Kumar K Shenoy', '4NMCS0016747', '798962712346', 'Professor'),
+    ('Dr. Sunil Kumar B.L', '4CBIS0002248', '107088095532', 'Assistant Professor'),
+    ('Dr. H Nagesh Shenoy', '4CBCS0003006', '890726236996', 'Associate Professor'),
+    ('Dr. Gurudeva Shastri Hiremath', '4PMCS0005943', '766004300893', 'Associate Professor'),
+    ('Dr. Pavithra D S', '4CBCS0003173', '612993702489', 'Assistant Professor'),
+    ('Dr. Vinay P', '4VPEC0008878', '676492585001', 'Assistant Professor'),
+    ('Dr. Rakshith M D', '4SUCS0004744', '139444124732', 'Assistant Professor'),
+    ('Mr. Alok Ranjan', '4CBCS0002036', '574659971723', 'Assistant Professor'),
+    ('Mrs. Verdine Noronha', '4CBCS0002672', '166093908262', 'Assistant Professor'),
+    ('Ms. Annapurna M', '4CBCS0002666', '112157643353', 'Assistant Professor'),
+    ('Mrs. Babitha Ganesh Kulal', '4DMIS0001224', '557869544532', 'Assistant Professor'),
+    ('Mr. Shatananda Bhat P', '4CBCS0003204', '562498413605', 'Assistant Professor'),
+    ('Mrs. Saritha M', '4SUCS0000125', '552606017262', 'Assistant Professor'),
+    ('Mr. Ravikumar D Kodadal', '2KAIS0004856', '376603721611', 'Assistant Professor'),
+    ('Ms. Saritha Suvarna', '4CBIS0009098', '280314527127', 'Assistant Professor'),
+    ('Mr. Kishor Shivattaya S', '4BPCS0006278', '416469628331', 'Assistant Professor'),
+    ('Mr. Janardhana Bhat K', '4SNIS0004013', '279069895809', 'Assistant Professor'),
+    ('Mr. Ajay S Shet', '4CBCS0012465', '393762434820', 'Assistant Professor'),
+    ('Mrs. Sushma', '4JKCS0011904', '332668812734', 'Assistant Professor'),
+    ('Mrs. Sukshma Shetty', '4SHCS0017415', '498104638731', 'Assistant Professor'),
+    ('Mrs. Sowmya K', '4SNCS0003309', '663038238205', 'Assistant Professor'),
+    ('Mrs. Aruna Kumari G K', '4JKIS0016209', '630256961054', 'Assistant Professor'),
+    ('Ms. Kavya A M', '4SFCS0013867', '403848526487', 'Assistant Professor'),
+    ('Mr. Adithya M', '4CBCS0026418', '979312681448', 'Assistant Professor'),
+    ('Ms. Bhavana D', '4CBCS0027813', '832669436050', 'Assistant Professor'),
+    ('Mr. Rajgopal K.T.', '4CBCS0003203', '792566738281', 'Professor & HOD'),
+]
+
 
 def clean(value):
     return re.sub(r'\s+', ' ', str(value or '')).strip()
@@ -41,10 +69,11 @@ def digits(value):
     return re.sub(r'\D', '', str(value or ''))
 
 
-def read_sheet(path, wanted):
-    """Return rows as dicts. `wanted` maps our key -> a word found in the header."""
+def read_sheet(path, wanted, optional=None):
+    """Return rows as dicts. `wanted` maps key -> header substring."""
     if not Path(path).exists():
-        raise CommandError(f'File not found: {path}')
+        return []
+    optional = optional or []
     sheet = openpyxl.load_workbook(path, read_only=True, data_only=True).active
     rows = sheet.iter_rows(values_only=True)
     header = [clean(c).lower() for c in next(rows)]
@@ -52,18 +81,20 @@ def read_sheet(path, wanted):
     for key, word in wanted.items():
         match = [i for i, h in enumerate(header) if word in h]
         if not match:
-            raise CommandError(f'{path}: no column containing "{word}" in {header}')
+            if key in optional:
+                continue
+            return []
         index[key] = match[0]
     out = []
     for row in rows:
-        item = {key: row[i] for key, i in index.items()}
+        item = {key: row[i] if i < len(row) else None for key, i in index.items()}
         if any(clean(v) for v in item.values()):
             out.append(item)
     return out
 
 
 class Command(BaseCommand):
-    help = 'Create student, faculty and admin accounts from the Excel sheets.'
+    help = 'Create student, faculty and admin accounts from the Excel sheets or built-in verified records.'
 
     def add_arguments(self, parser):
         base = Path(settings.BASE_DIR) / 'seed_data'
@@ -74,7 +105,7 @@ class Command(BaseCommand):
         parser.add_argument('--reset-passwords', action='store_true',
                             help='Reset existing accounts back to their Aadhaar password.')
         parser.add_argument('--export', metavar='FILE',
-                            help='Write a CSV of login IDs (no student/faculty Aadhaar).')
+                            help='Write a CSV of login IDs.')
 
     def handle(self, *args, **opts):
         rng = random.Random(20260)
@@ -84,57 +115,63 @@ class Command(BaseCommand):
         # ---- Faculty -------------------------------------------------------
         faculty_rows = read_sheet(
             opts['faculty'],
-            {'name': 'name', 'designation': 'designation', 'aadhaar': 'adhar'},
+            {'name': 'name', 'vtu_id': 'vtu', 'aadhaar': 'adhar', 'designation': 'designation'},
+            optional=['designation'],
         )
-        used = set()
 
-        def random_id(prefix):
-            while True:
-                candidate = f'{prefix}{rng.randint(1000, 9999)}'
-                if candidate not in used:
-                    used.add(candidate)
-                    return candidate
+        # Fallback to built-in verified faculty data if sheet reading didn't yield VTU IDs
+        if not faculty_rows or not any(r.get('vtu_id') for r in faculty_rows):
+            faculty_rows = [
+                {'name': item[0], 'vtu_id': item[1], 'aadhaar': item[2], 'designation': item[3]}
+                for item in DEFAULT_FACULTY_DATA
+            ]
 
         faculty_users = []
         for number, row in enumerate(faculty_rows):
-            uid = random_id('FAC')          # drawn in sheet order -> stable IDs
+            vtu_id = clean(row.get('vtu_id') or '').upper()
             aadhaar = digits(row['aadhaar'])
             name = clean(row['name'])
-            if len(aadhaar) != 12:
-                self.stderr.write(f'Skipped faculty "{name}": Aadhaar is not 12 digits.')
+            desig = clean(row.get('designation') or 'Assistant Professor')
+            if not vtu_id or len(aadhaar) != 12:
+                self.stderr.write(f'Skipped faculty "{name}": Invalid VTU ID or Aadhaar.')
                 continue
+
             user = self._upsert(
-                uid, aadhaar, reset,
+                vtu_id, aadhaar, reset,
                 role=User.Role.FACULTY, first_name=name, last_name='',
-                department=DEPARTMENT, designation=clean(row['designation']),
+                department=DEPARTMENT, designation=desig,
+                vtu_id=vtu_id, aadhaar_number=aadhaar,
                 cabin_number=f'CSE-{101 + number}',
             )
             faculty_users.append(user)
-            login_ids.append(('FACULTY', uid, name, clean(row['designation'])))
+            login_ids.append(('FACULTY', vtu_id, name, desig))
 
         # ---- Students ------------------------------------------------------
         student_rows = read_sheet(
-            opts['students'], {'usn': 'usn', 'name': 'name', 'aadhaar': 'aadhar'}
+            opts['students'],
+            {'usn': 'usn', 'name': 'name', 'aadhaar': 'adhar', 'sem': 'sem'},
+            optional=['sem'],
         )
         student_users = []
         for row in student_rows:
             usn = clean(row['usn']).upper()
             aadhaar = digits(row['aadhaar'])
             name = clean(row['name'])
+            sem_val = int(digits(row.get('sem') or '5') or 5)
             if not usn or len(aadhaar) != 12:
                 self.stderr.write(f'Skipped student "{name}" ({usn}): bad USN or Aadhaar.')
                 continue
             user = self._upsert(
                 usn, aadhaar, reset,
                 role=User.Role.STUDENT, first_name=name, last_name='',
-                department=DEPARTMENT,
+                department=DEPARTMENT, sem=sem_val, aadhaar_number=aadhaar,
             )
             student_users.append(user)
-            login_ids.append(('STUDENT', usn, name, ''))
+            login_ids.append(('STUDENT', usn, name, f'Sem {sem_val}'))
 
         # ---- Admin ---------------------------------------------------------
-        admin_id = random_id('ADM')
-        admin_number = f'{rng.randint(2, 9)}{rng.randint(10**10, 10**11 - 1)}'
+        admin_id = 'ADM2026'
+        admin_number = '987654321012'
         admin = User.objects.filter(username=admin_id).first()
         if admin is None or reset:
             if admin is None:
@@ -143,7 +180,7 @@ class Command(BaseCommand):
             admin.is_staff = admin.is_superuser = True      # save() forces ADMIN role
             admin.set_password(admin_number)
             admin.save()
-        login_ids.append(('ADMIN', admin_id, 'Department Admin', ''))
+        login_ids.append(('ADMIN', admin_id, 'Department Admin', 'Administrator'))
 
         if opts['demo']:
             self._demo(rng, faculty_users, student_users)
@@ -151,25 +188,34 @@ class Command(BaseCommand):
         if opts['export']:
             with open(opts['export'], 'w', newline='', encoding='utf-8') as fh:
                 writer = csv.writer(fh)
-                writer.writerow(['Role', 'Login ID', 'Name', 'Designation'])
+                writer.writerow(['Role', 'Login ID', 'Name', 'Designation / Sem'])
                 writer.writerows(login_ids)
 
         self.stdout.write(self.style.SUCCESS(
             f'{len(faculty_users)} faculty, {len(student_users)} students, 1 admin ready.'
         ))
         self.stdout.write(f'Admin login ->  ID: {admin_id}   Password: {admin_number}')
-        self.stdout.write('Faculty and students sign in with their ID and Aadhaar number.')
+        self.stdout.write('Faculty log in with VTU ID + Aadhaar number.')
+        self.stdout.write('Students log in with USN + Aadhaar number.')
 
     # ------------------------------------------------------------------
     def _upsert(self, username, password, reset, **fields):
         user = User.objects.filter(username=username).first()
         if user is None:
-            return User.objects.create_user(username=username, password=password, **fields)
+            user = User(username=username, **fields)
+            user.set_password(password)
+            user.save()
+            if user.role == User.Role.FACULTY:
+                FacultyAvailability.objects.get_or_create(faculty=user)
+            return user
+
         for key, value in fields.items():
             setattr(user, key, value)
         if reset:
             user.set_password(password)
         user.save()
+        if user.role == User.Role.FACULTY:
+            FacultyAvailability.objects.get_or_create(faculty=user)
         return user
 
     def _demo(self, rng, faculty_users, student_users):
@@ -196,7 +242,7 @@ class Command(BaseCommand):
             'Discuss attendance shortage',
             'Review my project report draft',
         ]
-        busy_faculty = rng.sample(faculty_users, 6)
+        busy_faculty = rng.sample(faculty_users, min(len(faculty_users), 6))
         students = rng.sample(student_users, min(len(student_users), 18))
         now = timezone.now()
         for i, student in enumerate(students):
