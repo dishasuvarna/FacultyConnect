@@ -1,3 +1,4 @@
+import secrets
 from datetime import timedelta
 
 from django.conf import settings
@@ -5,6 +6,8 @@ from django.db import models
 
 
 DEFAULT_DURATION_MINUTES = 15
+TOKEN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'  # no 0/O/1/I to avoid misreading
+TOKEN_LENGTH = 6
 
 
 class Appointment(models.Model):
@@ -13,9 +16,12 @@ class Appointment(models.Model):
         APPROVED = 'APPROVED', 'Approved'
         REJECTED = 'REJECTED', 'Rejected'
         COMPLETED = 'COMPLETED', 'Completed'
+        SERVING = 'SERVING', 'Serving'
+        CANCELLED = 'CANCELLED', 'Cancelled'
+        NO_SHOW = 'NO_SHOW', 'No-show'
 
     # Statuses that occupy a place in a faculty member's queue.
-    ACTIVE_STATUSES = (Status.PENDING, Status.APPROVED)
+    ACTIVE_STATUSES = (Status.PENDING, Status.APPROVED, Status.SERVING)
     DEFAULT_DURATION_MINUTES = DEFAULT_DURATION_MINUTES
 
     student = models.ForeignKey(
@@ -34,8 +40,16 @@ class Appointment(models.Model):
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.PENDING
     )
-    # 1..n for active appointments (first come, first served), 0 once finished.
+    # 1..n for active appointments (being served first, then first come first served;
+    # skipped students go behind), 0 once finished.
     queue_position = models.IntegerField(default=0)
+    # Short unique code shown to the student and read by the faculty (also usable for QR).
+    token = models.CharField(max_length=12, unique=True, null=True, blank=True, editable=False)
+    checked_in_at = models.DateTimeField(null=True, blank=True)
+    # Actual consultation start/end: the data the waiting-time prediction learns from.
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    skip_count = models.PositiveSmallIntegerField(default=0)
     reason = models.TextField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -46,10 +60,24 @@ class Appointment(models.Model):
             # faculty member. Partial overlaps are caught by appointments.slots under a lock.
             models.UniqueConstraint(
                 fields=['faculty', 'requested_time'],
-                condition=models.Q(status__in=['PENDING', 'APPROVED']),
+                condition=models.Q(status__in=['PENDING', 'APPROVED', 'SERVING']),
                 name='uniq_active_faculty_slot',
             ),
         ]
+
+    def save(self, *args, **kwargs):
+        if not self.token:
+            self.token = self.generate_token()
+            if 'update_fields' in kwargs and kwargs['update_fields'] is not None:
+                kwargs['update_fields'] = list(kwargs['update_fields']) + ['token']
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def generate_token(cls):
+        while True:
+            token = ''.join(secrets.choice(TOKEN_ALPHABET) for _ in range(TOKEN_LENGTH))
+            if not cls.objects.filter(token=token).exists():
+                return token
 
     @property
     def end_time(self):

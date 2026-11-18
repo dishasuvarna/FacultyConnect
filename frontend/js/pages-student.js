@@ -204,7 +204,9 @@ Pages.tickets = async function (ctx) {
     const live = isActive(a);
     const ahead = a.queue_position - 1;
     const stub = live
-      ? `<div class="lbl">Your place</div><div class="num">${a.queue_position}</div><div class="of">${q ? `of ${q.queue_length}` : 'in line'}</div>`
+      ? (a.status === 'SERVING'
+        ? `<div class="lbl">Your turn</div><div class="num">${icon('check', 34)}</div><div class="of">go in now</div>`
+        : `<div class="lbl">Your place</div><div class="num">${a.queue_position}</div><div class="of">${q ? `of ${q.queue_length}` : 'in line'}</div>`)
       : `<div class="num">${icon(a.status === 'COMPLETED' ? 'check' : 'x', 34)}</div><div class="lbl">${APPT[a.status].label}</div>`;
     return `
     <div class="ticket-wrap"><div class="ticket ${live ? '' : `done ${a.status.toLowerCase()}`}">
@@ -215,12 +217,15 @@ Pages.tickets = async function (ctx) {
         <div class="ticket-meta">
           <span>${icon('calendar', 15)}${fmtDateTime(a.requested_time)}</span>
           ${a.faculty_cabin ? `<span>${icon('pin', 15)}${esc(a.faculty_cabin)}</span>` : ''}
-          ${live ? `<span>${icon('clock', 15)}${ahead <= 0 ? 'You are next' : `${ahead} ahead of you`}</span>` : ''}
+          ${live ? `<span>${icon('clock', 15)}${a.status === 'SERVING' ? 'Being served now' : ahead <= 0 ? 'You are next' : `${ahead} ahead of you`}</span>` : ''}
+          ${a.token ? `<span>Token <b>${esc(a.token)}</b></span>` : ''}
         </div>
         ${a.reason ? `<div class="ticket-reason">${esc(a.reason)}</div>` : ''}
         ${live ? `<div class="ticket-actions">
           ${a.status === 'PENDING' ? `<button class="btn sm" data-act="edit" data-id="${a.id}">${icon('pencil', 14)}Edit</button>` : ''}
-          <button class="btn sm no" data-act="cancel" data-id="${a.id}">Cancel request</button></div>` : ''}
+          ${a.status === 'APPROVED' && !a.checked_in_at ? `<button class="btn sm primary" data-act="checkin" data-id="${a.id}">I have arrived</button>` : ''}
+          ${a.status === 'APPROVED' && a.checked_in_at ? '<span class="chip ap-approved">Checked in</span>' : ''}
+          ${a.status !== 'SERVING' ? `<button class="btn sm no" data-act="cancel" data-id="${a.id}">Cancel request</button>` : ''}</div>` : ''}
       </div>
       <div class="ticket-stub">${stub}</div>
     </div></div>`;
@@ -235,8 +240,13 @@ Pages.tickets = async function (ctx) {
     const a = appts.find((x) => x.id === Number(btn.dataset.id));
     if (btn.dataset.act === 'cancel') {
       if (!(await Modal.confirm({ title: 'Cancel this request?', text: `You will leave ${a.faculty_name}’s queue and lose your place.`, action: 'Cancel request', danger: true }))) return;
-      try { await API.deleteAppointment(a.id); toast('Request cancelled.'); await load(); draw(); }
+      try { await API.cancelAppointment(a.id); toast('Request cancelled.'); await load(); draw(); }
       catch (ex) { toast(ex.message, 'err'); }
+    }
+    if (btn.dataset.act === 'checkin') {
+      btn.disabled = true;
+      try { await API.checkIn(a.id); toast('You are checked in. Wait to be called.'); await load(); draw(); }
+      catch (ex) { toast(ex.message, 'err'); btn.disabled = false; }
     }
     if (btn.dataset.act === 'edit') {
       Modal.open(`<h2>Edit request</h2><p class="muted small">You can change this while it is still pending.</p>
@@ -273,10 +283,18 @@ Pages.tickets = async function (ctx) {
         if (a.status === 'APPROVED') toast(`Your visit request with ${a.faculty_name} was approved!`);
         else if (a.status === 'REJECTED') toast(`Your visit request with ${a.faculty_name} was rejected.`, 'err');
         else if (a.status === 'COMPLETED') toast(`Your visit with ${a.faculty_name} was marked complete.`);
+        else if (a.status === 'NO_SHOW') toast(`You were marked as a no-show for ${a.faculty_name}.`, 'err');
       }
       draw();
       ctx.markFresh();
     }
+  });
+
+  ctx.onRealtime('turn_called', (info) => {
+    toast(`It is your turn! Please go to ${info.faculty_name || 'the faculty member'}${info.cabin ? ` (${info.cabin})` : ''}.`);
+  });
+  ctx.onRealtime('turn_approaching', (info) => {
+    toast(`Almost your turn: you are number ${info.queue_position} in line.`);
   });
 
   ctx.onRealtime('appointment_deleted', (info) => {

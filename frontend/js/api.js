@@ -108,6 +108,11 @@ const API = {
   createAppointment: (d) => request('/appointments/', { method: 'POST', body: d }),
   updateAppointment: (id, d) => request(`/appointments/${id}/`, { method: 'PATCH', body: d }),
   deleteAppointment: (id) => request(`/appointments/${id}/`, { method: 'DELETE' }),
+  slots: (p) => request(`/appointments/slots/${qs(p)}`),
+  checkIn: (id) => request(`/appointments/${id}/check-in/`, { method: 'POST' }),
+  cancelAppointment: (id) => request(`/appointments/${id}/cancel/`, { method: 'POST' }),
+  skipAppointment: (id) => request(`/appointments/${id}/skip/`, { method: 'POST' }),
+  callNext: () => request('/appointments/queue/call-next/', { method: 'POST' }),
   queue: (facultyId) => request(facultyId ? `/appointments/queue/${facultyId}/` : '/appointments/queue/'),
 
   // Admin user management

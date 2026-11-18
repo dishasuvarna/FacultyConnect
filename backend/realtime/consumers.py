@@ -1,3 +1,4 @@
+from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
 
@@ -74,7 +75,9 @@ class EventsConsumer(AsyncJsonWebsocketConsumer):
 
         elif action == 'subscribe_queue':
             faculty_id = content.get('faculty_id')
-            if faculty_id:
+            if isinstance(faculty_id, str) and faculty_id.isdigit():
+                faculty_id = int(faculty_id)
+            if isinstance(faculty_id, int) and await self._faculty_exists(faculty_id):
                 group_name = f'faculty_queue_{faculty_id}'
                 await self.channel_layer.group_add(group_name, self.channel_name)
                 self.subscribed_queues.add(faculty_id)
@@ -93,6 +96,15 @@ class EventsConsumer(AsyncJsonWebsocketConsumer):
                     'event': 'unsubscribed_queue',
                     'data': {'faculty_id': faculty_id},
                 })
+
+    @database_sync_to_async
+    def _faculty_exists(self, faculty_id):
+        from django.contrib.auth import get_user_model
+        User = get_user_model()
+        try:
+            return User.objects.filter(pk=int(faculty_id), role=User.Role.FACULTY).exists()
+        except (TypeError, ValueError):
+            return False
 
     async def broadcast_event(self, event):
         """Handler for messages dispatched from channel layer group_send."""

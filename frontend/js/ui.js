@@ -42,9 +42,12 @@ const APPT = {
   APPROVED: { label: 'Approved', cls: 'ap-approved' },
   REJECTED: { label: 'Rejected', cls: 'ap-rejected' },
   COMPLETED: { label: 'Completed', cls: 'ap-completed' },
+  SERVING: { label: 'Serving now', cls: 'ap-approved' },
+  CANCELLED: { label: 'Cancelled', cls: 'ap-rejected' },
+  NO_SHOW: { label: 'No-show', cls: 'ap-rejected' },
 };
 const apptChip = (s) => `<span class="chip ${(APPT[s] || APPT.PENDING).cls}">${(APPT[s] || APPT.PENDING).label}</span>`;
-const isActive = (a) => a.status === 'PENDING' || a.status === 'APPROVED';
+const isActive = (a) => a.status === 'PENDING' || a.status === 'APPROVED' || a.status === 'SERVING';
 
 const fmtDateTime = (iso) => new Date(iso).toLocaleString([], {
   weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
@@ -141,12 +144,14 @@ function plateMarkup(f, { flash = false, badge = '', foot = '' } = {}) {
 function decisionButtons(a, size = 'sm') {
   const b = (to, label, cls) => `<button class="btn ${size} ${cls}" data-act="status" data-id="${a.id}" data-to="${to}">${label}</button>`;
   if (a.status === 'PENDING') return b('APPROVED', 'Approve', 'ok') + b('REJECTED', 'Reject', 'no');
-  if (a.status === 'APPROVED') return b('COMPLETED', 'Mark done', 'primary') + b('REJECTED', 'Reject', 'no');
+  if (a.status === 'APPROVED') return b('COMPLETED', 'Mark done', 'primary') + b('NO_SHOW', 'No-show', 'no') + b('REJECTED', 'Reject', 'no');
+  if (a.status === 'SERVING') return b('COMPLETED', 'Done', 'primary') + b('SKIP', 'Skip', '') + b('NO_SHOW', 'No-show', 'no');
   return '';
 }
 
 async function changeStatus(id, to, who) {
-  await API.updateAppointment(id, { status: to });
-  const verb = { APPROVED: 'Approved', REJECTED: 'Rejected', COMPLETED: 'Marked done' }[to];
+  if (to === 'SKIP') await API.skipAppointment(id);
+  else await API.updateAppointment(id, { status: to });
+  const verb = { APPROVED: 'Approved', REJECTED: 'Rejected', COMPLETED: 'Marked done', NO_SHOW: 'Marked no-show', SKIP: 'Skipped' }[to];
   toast(`${verb}: ${who}`);
 }

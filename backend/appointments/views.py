@@ -16,6 +16,7 @@ from .serializers import (
     AppointmentStatusUpdateSerializer,
     AppointmentStudentUpdateSerializer,
 )
+from . import queueing
 from .services import recompute_queue
 from .slots import MAX_DURATION, MIN_DURATION, lock_users, slots_for_day, validate_booking
 from realtime.events import (
@@ -103,8 +104,8 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
     @transaction.atomic
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
-        if request.user.role == User.Role.STUDENT:
-            lock_users(instance.faculty_id, instance.student_id)
+        lock_users(instance.faculty_id, instance.student_id)
+        instance.refresh_from_db()  # re-read under the lock: statuses may have just changed
         # PUT behaves like PATCH: only the fields this role may edit exist.
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -126,6 +127,8 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
             )
         if role == User.Role.STUDENT and instance.status not in Appointment.ACTIVE_STATUSES:
             raise PermissionDenied('Only active appointments can be cancelled.')
+        if role == User.Role.STUDENT and instance.status == Appointment.Status.SERVING:
+            raise PermissionDenied('You are being served right now and cannot cancel.')
         faculty = instance.faculty
         appt_id = instance.id
         student_id = instance.student_id
@@ -216,3 +219,59 @@ class SlotsView(APIView):
             'mode': mode,
             'slots': slots,
         })
+
+
+class _AppointmentActionView(APIView):
+    """POST /appointments/<id>/<action>/ : subclasses set ``allowed_roles`` and ``run``."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    allowed_roles = ()
+
+    def run(self, appointment):
+        raise NotImplementedError
+
+    def post(self, request, pk):
+        if request.user.role not in self.allowed_roles:
+            raise PermissionDenied('You cannot do this.')
+        appointment = get_object_or_404(visible_appointments(request.user), pk=pk)
+        updated = self.run(appointment)
+        return Response(AppointmentSerializer(updated, context={'request': request}).data)
+
+
+class CheckInView(_AppointmentActionView):
+    """Student: tell the faculty you have arrived (opens 30 minutes before the slot)."""
+
+    allowed_roles = (User.Role.STUDENT,)
+
+    def run(self, appointment):
+        return queueing.check_in(appointment)
+
+
+class CancelView(_AppointmentActionView):
+    """Student/admin: cancel a waiting appointment but keep it in the history."""
+
+    allowed_roles = (User.Role.STUDENT, User.Role.ADMIN)
+
+    def run(self, appointment):
+        return queueing.cancel(appointment)
+
+
+class SkipView(_AppointmentActionView):
+    """Faculty/admin: student absent when called. 1st skip -> back of queue, 2nd -> no-show."""
+
+    allowed_roles = (User.Role.FACULTY, User.Role.ADMIN)
+
+    def run(self, appointment):
+        return queueing.skip(appointment)
+
+
+class CallNextView(APIView):
+    """Faculty: call the next checked-in student (they become SERVING)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        if request.user.role != User.Role.FACULTY:
+            raise PermissionDenied('Only faculty can call the next student.')
+        appointment = queueing.call_next(request.user)
+        return Response(AppointmentSerializer(appointment, context={'request': request}).data)

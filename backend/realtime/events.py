@@ -48,7 +48,6 @@ def broadcast_appointment_created(appointment):
     send_group_event(f'user_{appointment.student_id}', 'appointment_created', data)
     send_group_event(f'faculty_{appointment.faculty_id}', 'appointment_created', data)
     send_group_event('role_admin', 'appointment_created', data)
-    send_group_event(f'faculty_queue_{appointment.faculty_id}', 'appointment_created', data)
 
 
 def broadcast_appointment_updated(appointment):
@@ -96,3 +95,8 @@ def broadcast_queue_updated(faculty_id, queue_length, positions=None):
             }
             send_group_event(f'user_{student_id}', 'my_queue_position_updated', pos_data)
 
+
+
+def broadcast_turn_event(student_id, event_name, payload):
+    """Personal queue event for one student (turn_approaching, turn_called)."""
+    send_group_event(f'user_{student_id}', event_name, payload)

@@ -29,7 +29,8 @@ Pages.desk = async function (ctx) {
       </section>
       <section class="panel" aria-labelledby="q-h">
         <h2 id="q-h">Waiting now</h2>
-        <p class="lead">First come, first served. Positions update by themselves.</p>
+        <p class="lead">Students check in when they arrive. Call the next checked-in student when you are ready.</p>
+        <div style="margin:0 0 14px"><button class="btn primary" type="button" id="call-next">Call next student</button></div>
         <ol class="queue-list" id="queue"></ol>
       </section>
     </div>`;
@@ -57,9 +58,9 @@ Pages.desk = async function (ctx) {
       <div class="stat"><div class="n">${done}</div><div class="l">Visits completed</div></div>`;
     $('#queue').innerHTML = active.length ? active.map((a, i) => `
       <li class="q-row ${i === 0 ? 'next' : ''}">
-        <div class="q-num">${a.queue_position}${i === 0 ? '<small>Next</small>' : ''}</div>
+        <div class="q-num">${a.queue_position}${i === 0 ? `<small>${a.status === 'SERVING' ? 'Now' : 'Next'}</small>` : ''}</div>
         <div class="q-who"><b>${esc(a.student_name || a.student_username)}</b>
-          <span>${esc(a.student_username)}, ${fmtDateTime(a.requested_time)}</span>
+          <span>${esc(a.student_username)}, ${fmtDateTime(a.requested_time)}${a.token ? `, token ${esc(a.token)}` : ''}${a.checked_in_at ? ', checked in' : ''}</span>
           ${a.reason ? `<span style="display:block;color:var(--ink)">${esc(a.reason)}</span>` : ''}
           <span style="display:block;margin-top:4px">${apptChip(a.status)}</span></div>
         <div class="q-acts">${decisionButtons(a)}</div>
@@ -75,6 +76,17 @@ Pages.desk = async function (ctx) {
   root.addEventListener('click', async (e) => {
     const set = e.target.closest('[data-set]');
     if (set && set.dataset.set !== me.status) { saveAvailability({ status: set.dataset.set }, `You are now ${STATUS[set.dataset.set].label.toLowerCase()}.`); return; }
+    const callNext = e.target.closest('#call-next');
+    if (callNext) {
+      callNext.disabled = true;
+      try {
+        const called = await API.callNext();
+        toast(`Calling ${called.student_name || called.student_username} (token ${called.token}).`);
+        appts = await API.appointments(); drawQueue();
+      } catch (ex) { toast(ex.message, 'err'); }
+      callNext.disabled = false;
+      return;
+    }
     const preset = e.target.closest('[data-preset]');
     if (preset) { $('#note').value = preset.dataset.preset; $('#note').focus(); return; }
     const st = e.target.closest('[data-act="status"]');

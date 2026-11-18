@@ -8,11 +8,15 @@ from .slots import MAX_DURATION, MIN_DURATION, validate_booking
 User = get_user_model()
 
 # Allowed status transitions (anything else is rejected).
+# SERVING is never set here: only "Call Next" (appointments.queueing) can start a consultation.
 TRANSITIONS = {
     'PENDING': {'APPROVED', 'REJECTED'},
-    'APPROVED': {'COMPLETED', 'REJECTED'},
+    'APPROVED': {'COMPLETED', 'REJECTED', 'NO_SHOW'},
+    'SERVING': {'COMPLETED', 'NO_SHOW'},
     'REJECTED': set(),
     'COMPLETED': set(),
+    'CANCELLED': set(),
+    'NO_SHOW': set(),
 }
 
 
@@ -53,12 +57,18 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'duration_minutes',
             'status',
             'queue_position',
+            'token',
+            'checked_in_at',
+            'started_at',
+            'finished_at',
+            'skip_count',
             'reason',
             'created_at',
             'updated_at',
         ]
         read_only_fields = [
-            'student', 'status', 'queue_position', 'created_at', 'updated_at',
+            'student', 'status', 'queue_position', 'token', 'checked_in_at',
+            'started_at', 'finished_at', 'skip_count', 'created_at', 'updated_at',
         ]
 
     def validate_faculty(self, value):
@@ -144,6 +154,11 @@ class AppointmentStatusUpdateSerializer(_StrictUpdateMixin, serializers.ModelSer
         model = Appointment
         fields = ['status']
         extra_kwargs = {'status': {'required': True}}
+
+    def update(self, instance, validated_data):
+        if validated_data.get('status') in ('COMPLETED', 'NO_SHOW'):
+            instance.finished_at = timezone.now()
+        return super().update(instance, validated_data)
 
     def validate_status(self, value):
         allowed = TRANSITIONS.get(self.instance.status, set())
