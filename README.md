@@ -26,15 +26,59 @@ Defaults work out of the box for local development (SQLite, DEBUG on, CORS open)
 With `DJANGO_DEBUG=False` you **must** set `DJANGO_SECRET_KEY`, and should set
 `DJANGO_ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS`. Set `DB_ENGINE=postgres` for PostgreSQL.
 
-## Roles
+## Login Credentials
 
-| Role    | How created                         | Can do |
-|---------|-------------------------------------|--------|
-| STUDENT | `POST /api/accounts/register/`      | Browse faculty, request/edit/cancel own appointments, see queue position |
-| FACULTY | register with `role` + `department` | Update own availability, approve/reject/complete appointments addressed to them, see full queue |
-| ADMIN   | `createsuperuser` / Django admin    | See and manage everything |
+| Role | Username / ID | Password | Notes |
+|---|---|---|---|
+| **Faculty** | VTU ID (e.g. `4CBCS0003227`, `4NMIS0015827`) | 12-digit Aadhaar number | 28 CSE faculty seeded from department schedule |
+| **Student** | USN (e.g. `4CB24CS001`) | 12-digit Aadhaar number | 65 CSE students seeded (Sem 1–8) |
+| **Admin** | `ADM2026` | `987654321012` | Full administration, directory management, analytics |
 
-`ADMIN` cannot be self-registered.
+*Note: Aadhaar numbers can be entered with or without spaces (e.g. `1602 7866 0114` or `160278660114`).*
+
+---
+
+## System Architecture & Implemented Features
+
+### 1. Faculty Timetable & Calendar Integration (`/api/timetable/`)
+- **Weekly Schedule Model**: `TimetableEntry` with classes, labs, meetings, and student consultation hours.
+- **Calendar-style UI**: Interactive weekly schedule view with colored blocks (Class = Blue, Meeting = Orange, Consultation = Green).
+- **Double Booking & Overlap Protection**: Prevents students from booking during teaching hours or overlapping existing visits.
+- **Alternative Free Slot Suggestions**: Automatically generates and suggests alternative bookable slots when a chosen time is unavailable.
+
+### 2. Intelligent Real-Time Queue (`/api/appointments/`)
+- **Unique Tokens**: Cryptographically secure 6-character tokens (`Appointment.token`) and QR pass generation.
+- **Digital Queue Workflow**:
+  - `Check-in`: Student check-in via button or 6-char token scan.
+  - `Call Next`: Faculty calls the next student, advancing them to `SERVING` (Position 1).
+  - `Skip & No-Show`: First skip moves to back of queue; second skip marks `NO_SHOW`.
+  - `Turn Approaching Alert`: Real-time notification when a student moves to within 2 spots of the front.
+
+### 3. AI-Based Waiting-Time Prediction
+- **Feature Extraction**: Number of students ahead, faculty-specific historical average duration, Bayesian shrinkage with department benchmark, time-of-day traffic multipliers, active consultation elapsed time, and historical skip rates.
+- **Live Output**: Estimated waiting times (`estimated_wait_minutes`, `estimated_wait_text`) delivered via REST and WebSocket events.
+- **Dashboard Badge**: Students see live estimated wait times (e.g. `~14 mins (11–18 mins)`).
+
+### 4. Persistent Notification System (`/api/notifications/`)
+- **Persistent Model**: In-app notifications stored in database with categories (`STATUS_CHANGE`, `TURN_APPROACHING`, `TURN_CALLED`, `QUEUE_UPDATE`).
+- **Real-Time Push**: Instant delivery over WebSockets with live unread badge count in UI.
+- **Email Delivery**: Asynchronous email delivery with automatic retry mechanism and duplicate prevention.
+- **Preferences**: User-configurable email and in-app alert toggles (`/api/notifications/preferences/`).
+
+### 5. Security & Reliability
+- **Rate Limiting**: Configured DRF throttles (`AnonRateThrottle`, `UserRateThrottle`).
+- **Database Locks**: Row-level locking (`select_for_update`) during appointment booking and queue mutations.
+- **Automated Backup**: `python manage.py backup_db` creates timestamped backups in `backend/backups/`.
+- **Structured Logging**: Timed console and file logs.
+
+### 6. Mobile Responsiveness & PWA
+- Touch-friendly navigation with responsive top bar and sticky bottom nav.
+- Single-day filter toggles for timetable on small screens.
+- Web app manifest (`manifest.json`) and Service Worker (`sw.js`) for mobile browser installation.
+
+### 7. Analytics & Feedback
+- **Admin Analytics** (`/api/appointments/analytics/`): Consultation volume, outcome breakdown, peak consultation hours bar chart, faculty workload leaderboard, average student ratings.
+- **Post-Consultation Feedback** (`/api/appointments/<id>/feedback/`): 5-star rating and comment submission.
 
 ## API
 

@@ -1,33 +1,32 @@
-/* Real-time WebSocket client for FacultyConnect using Django Channels. */
-const Realtime = (() => {
+import { Auth, FC_CONFIG, refreshToken } from './client';
+
+export const Realtime = (() => {
   let ws = null;
   let reconnectTimer = null;
   let reconnectAttempts = 0;
   const maxReconnectDelay = 10000;
-  const listeners = new Map(); // eventName -> Set of callback functions
+  const listeners = new Map();
   let manualDisconnect = false;
-
-  function getWsUrl() {
-    if (window.FC_CONFIG && window.FC_CONFIG.WS_BASE) {
-      return window.FC_CONFIG.WS_BASE;
-    }
-    const apiBase = (window.FC_CONFIG && window.FC_CONFIG.API_BASE) || 'http://127.0.0.1:8000/api';
-    const loc = new URL(apiBase, window.location.href);
-    const protocol = loc.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${protocol}//${loc.host}/ws/events/`;
-  }
 
   function emit(event, data) {
     const handlers = listeners.get(event);
     if (handlers) {
       handlers.forEach((fn) => {
-        try { fn(data); } catch (err) { console.error(`Error in realtime handler for ${event}:`, err); }
+        try {
+          fn(data);
+        } catch (err) {
+          console.error(`Error in realtime handler for ${event}:`, err);
+        }
       });
     }
     const allHandlers = listeners.get('*');
     if (allHandlers) {
       allHandlers.forEach((fn) => {
-        try { fn(event, data); } catch (err) { console.error('Error in wildcard realtime handler:', err); }
+        try {
+          fn(event, data);
+        } catch (err) {
+          console.error('Error in wildcard realtime handler:', err);
+        }
       });
     }
   }
@@ -41,7 +40,7 @@ const Realtime = (() => {
     manualDisconnect = false;
     clearTimeout(reconnectTimer);
 
-    const baseUrl = getWsUrl();
+    const baseUrl = FC_CONFIG.WS_BASE || 'ws://127.0.0.1:8000/ws/events/';
     const url = `${baseUrl}?token=${encodeURIComponent(Auth.access)}`;
 
     try {
@@ -72,8 +71,7 @@ const Realtime = (() => {
       ws = null;
       emit('connection_changed', { connected: false, code: closeEvent.code });
       if (!manualDisconnect && Auth.access) {
-        // If closed with 4001 (unauthorized / expired token), attempt token refresh before reconnecting
-        if (closeEvent.code === 4001 && typeof refreshToken === 'function') {
+        if (closeEvent.code === 4001) {
           refreshToken().then((success) => {
             if (success) connect();
             else scheduleReconnect();
@@ -109,14 +107,6 @@ const Realtime = (() => {
     emit('connection_changed', { connected: false });
   }
 
-  function send(data) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(data));
-      return true;
-    }
-    return false;
-  }
-
   function on(event, callback) {
     if (!listeners.has(event)) {
       listeners.set(event, new Set());
@@ -129,31 +119,21 @@ const Realtime = (() => {
     const handlers = listeners.get(event);
     if (handlers) {
       handlers.delete(callback);
-      if (handlers.size === 0) listeners.delete(event);
+      if (handlers.size === 0) {
+        listeners.delete(event);
+      }
     }
   }
 
-  function subscribeQueue(facultyId) {
-    return send({ action: 'subscribe_queue', faculty_id: facultyId });
-  }
-
-  function unsubscribeQueue(facultyId) {
-    return send({ action: 'unsubscribe_queue', faculty_id: facultyId });
-  }
-
   function isConnected() {
-    return !!(ws && ws.readyState === WebSocket.OPEN);
+    return Boolean(ws && ws.readyState === WebSocket.OPEN);
   }
 
   return {
     connect,
     disconnect,
-    send,
     on,
     off,
-    subscribeQueue,
-    unsubscribeQueue,
     isConnected,
   };
 })();
-

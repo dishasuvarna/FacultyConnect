@@ -5,26 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FacultyConnect</title>
   <meta name="description" content="See which faculty are in their cabin, book a visit and track your place in the queue.">
+  <meta name="theme-color" content="#101a40">
+  <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect x='24' y='8' width='52' height='84' rx='8' fill='%23101a40'/%3E%3Ccircle cx='62' cy='50' r='7' fill='%2312a06b'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
   <div id="root"></div>
-  <dialog id="modal" aria-label="Dialog"></dialog>
-  <div id="toasts" role="status" aria-live="polite"></div>
 
-  <script src="js/config.js"></script>
-  <script src="js/api.js"></script>
-  <script src="js/realtime.js"></script>
-  <script src="js/ui.js"></script>
-  <script src="js/pages-auth.js"></script>
-  <script src="js/pages-student.js"></script>
-  <script src="js/pages-faculty.js"></script>
-  <script src="js/pages-admin.js"></script>
-  <script src="js/pages-profile.js"></script>
-  <script src="js/app.js"></script>
+  <script type="module" src="/src/main.jsx"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      });
+    }
+  </script>
 </body>
 </html>

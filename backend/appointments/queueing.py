@@ -84,6 +84,21 @@ def call_next(faculty, now=None):
         'faculty_name': faculty.get_full_name() or faculty.username,
         'cabin': faculty.cabin_number,
     })
+    try:
+        from notifications.models import Notification
+        from notifications.services import send_notification
+        fac_name = faculty.get_full_name() or faculty.username
+        cabin_str = f' in cabin {faculty.cabin_number}' if faculty.cabin_number else ''
+        send_notification(
+            recipient=waiting.student,
+            actor=faculty,
+            category=Notification.Category.TURN_CALLED,
+            title="It's your turn!",
+            message=f'{fac_name} is ready to see you now{cabin_str}.',
+            appointment=waiting,
+        )
+    except Exception:
+        pass
     return _finish(waiting)
 
 

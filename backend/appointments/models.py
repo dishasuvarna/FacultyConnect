@@ -85,3 +85,27 @@ class Appointment(models.Model):
 
     def __str__(self):
         return f'{self.student.username} -> {self.faculty.username} ({self.status})'
+
+
+class AppointmentFeedback(models.Model):
+    """Student feedback and rating (1-5 stars) after consultation."""
+
+    appointment = models.OneToOneField(
+        Appointment,
+        on_delete=models.CASCADE,
+        related_name='feedback',
+    )
+    student = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='appointment_feedbacks',
+    )
+    rating = models.PositiveSmallIntegerField(default=5)  # 1 to 5 stars
+    comments = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.student.username} -> {self.appointment.faculty.username} ({self.rating} stars)'

@@ -28,9 +28,14 @@ Pages.desk = async function (ctx) {
         <div id="preview" style="max-width:340px"></div>
       </section>
       <section class="panel" aria-labelledby="q-h">
-        <h2 id="q-h">Waiting now</h2>
-        <p class="lead">Students check in when they arrive. Call the next checked-in student when you are ready.</p>
-        <div style="margin:0 0 14px"><button class="btn primary" type="button" id="call-next">Call next student</button></div>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">
+          <div>
+            <h2 id="q-h">Waiting now</h2>
+            <p class="lead">Students check in when they arrive. Call the next checked-in student when you are ready.</p>
+          </div>
+          <button class="btn sm" type="button" id="btn-token-checkin">${icon('qr', 14)}Cabin Check-in</button>
+        </div>
+        <div style="margin:12px 0 14px"><button class="btn primary" type="button" id="call-next">Call next student</button></div>
         <ol class="queue-list" id="queue"></ol>
       </section>
     </div>`;
@@ -87,6 +92,38 @@ Pages.desk = async function (ctx) {
       callNext.disabled = false;
       return;
     }
+    const tokenBtn = e.target.closest('#btn-token-checkin');
+    if (tokenBtn) {
+      Modal.open(`
+        <h2>Cabin Check-in</h2>
+        <p class="muted small">Enter the student's 6-character token from their appointment pass.</p>
+        <form id="token-form" style="margin-top:16px"><div id="tf-err"></div>
+          <div class="field"><label for="tf-token">Token</label>
+            <input class="input" id="tf-token" required maxlength="12" placeholder="e.g. 7K3M9P" autocapitalize="characters" style="font-family:monospace;font-size:20px;letter-spacing:0.1em;text-transform:uppercase"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn" data-close>Cancel</button>
+            <button class="btn primary" type="submit" id="tf-sub">Check in Student</button>
+          </div>
+        </form>`, {
+        onMount(el) {
+          el.querySelector('#token-form').addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const sub = el.querySelector('#tf-sub');
+            sub.disabled = true;
+            try {
+              const res = await API.qrCheckIn(el.querySelector('#tf-token').value.trim());
+              Modal.close();
+              toast(`Checked in: ${res.student_name || res.student_username}`);
+              appts = await API.appointments(); drawQueue();
+            } catch (ex) {
+              el.querySelector('#tf-err').innerHTML = `<div class="form-error">${esc(ex.message)}</div>`;
+              sub.disabled = false;
+            }
+          });
+        },
+      });
+      return;
+    }
     const preset = e.target.closest('[data-preset]');
     if (preset) { $('#note').value = preset.dataset.preset; $('#note').focus(); return; }
     const st = e.target.closest('[data-act="status"]');
@@ -140,7 +177,7 @@ Pages.desk = async function (ctx) {
         appts = await API.appointments();
         drawQueue();
         ctx.markFresh();
-      } catch {}
+      } catch { }
     }
   });
 

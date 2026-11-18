@@ -106,6 +106,7 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
         instance = self.get_object()
         lock_users(instance.faculty_id, instance.student_id)
         instance.refresh_from_db()  # re-read under the lock: statuses may have just changed
+        old_status = instance.status
         # PUT behaves like PATCH: only the fields this role may edit exist.
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -113,6 +114,35 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
         recompute_queue(appointment.faculty)
         appointment.refresh_from_db()
         broadcast_appointment_updated(appointment)
+
+        # Trigger targeted student notifications on status transitions
+        if old_status != appointment.status:
+            try:
+                from notifications.models import Notification
+                from notifications.services import send_notification
+                fac = appointment.faculty
+                fac_name = fac.get_full_name() or fac.username
+                if appointment.status == Appointment.Status.APPROVED:
+                    send_notification(
+                        recipient=appointment.student,
+                        actor=fac,
+                        category=Notification.Category.STATUS_CHANGE,
+                        title='Appointment Approved',
+                        message=f'Your visit request with {fac_name} has been approved. Token: {appointment.token}.',
+                        appointment=appointment,
+                    )
+                elif appointment.status == Appointment.Status.REJECTED:
+                    send_notification(
+                        recipient=appointment.student,
+                        actor=fac,
+                        category=Notification.Category.STATUS_CHANGE,
+                        title='Appointment Declined',
+                        message=f'Your visit request with {fac_name} was declined.',
+                        appointment=appointment,
+                    )
+            except Exception:
+                pass
+
         return Response(
             AppointmentSerializer(appointment, context=self.get_serializer_context()).data
         )
@@ -178,11 +208,22 @@ class QueueView(APIView):
             })
 
         mine = active.filter(student=user).first()
+        prediction = None
+        if mine:
+            try:
+                from .prediction import predict_waiting_time
+                prediction = predict_waiting_time(faculty, mine.queue_position, appointment=mine)
+            except Exception:
+                pass
+
         return Response({
             'faculty': faculty.pk,
             'queue_length': active.count(),
             'my_position': mine.queue_position if mine else None,
             'my_appointment_id': mine.pk if mine else None,
+            'estimated_wait_minutes': prediction['estimated_minutes'] if prediction else None,
+            'estimated_wait_text': prediction['display_text'] if prediction else None,
+            'estimated_wait_range': f"{prediction['min_minutes']}–{prediction['max_minutes']} mins" if prediction else None,
         })
 
 
@@ -275,3 +316,117 @@ class CallNextView(APIView):
             raise PermissionDenied('Only faculty can call the next student.')
         appointment = queueing.call_next(request.user)
         return Response(AppointmentSerializer(appointment, context={'request': request}).data)
+
+
+class TokenCheckInView(APIView):
+    """Check in using the 6-character appointment token (e.g. from QR scan)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        token = str(request.data.get('token', '')).strip().upper()
+        if not token:
+            raise ValidationError({'token': 'Token is required.'})
+        appointment = get_object_or_404(Appointment, token=token)
+        if request.user.role == User.Role.STUDENT and appointment.student_id != request.user.id:
+            raise PermissionDenied('This token belongs to another student.')
+        updated = queueing.check_in(appointment)
+        return Response(AppointmentSerializer(updated, context={'request': request}).data)
+
+
+class FeedbackView(APIView):
+    """Submit rating (1-5) and feedback for a completed appointment."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        appointment = get_object_or_404(Appointment, pk=pk)
+        if request.user.role == User.Role.STUDENT and appointment.student_id != request.user.id:
+            raise PermissionDenied('Only the student who attended can review this visit.')
+        if appointment.status != Appointment.Status.COMPLETED:
+            raise ValidationError({'detail': 'Feedback can only be submitted for completed consultations.'})
+        if hasattr(appointment, 'feedback'):
+            raise ValidationError({'detail': 'Feedback has already been submitted for this visit.'})
+
+        rating = request.data.get('rating', 5)
+        try:
+            rating = int(rating)
+            if not 1 <= rating <= 5:
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise ValidationError({'rating': 'Rating must be an integer between 1 and 5.'})
+
+        comments = str(request.data.get('comments', '')).strip()
+        from .models import AppointmentFeedback
+        fb = AppointmentFeedback.objects.create(
+            appointment=appointment,
+            student=request.user,
+            rating=rating,
+            comments=comments,
+        )
+        return Response({
+            'id': fb.id,
+            'appointment': appointment.id,
+            'rating': fb.rating,
+            'comments': fb.comments,
+            'created_at': fb.created_at.isoformat(),
+        }, status=201)
+
+
+class AnalyticsView(APIView):
+    """Department-wide and faculty-specific appointment analytics."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role not in (User.Role.ADMIN, User.Role.FACULTY):
+            raise PermissionDenied('Only faculty and administrators can view analytics.')
+
+        from django.db.models import Avg, Count
+        qs = Appointment.objects.all()
+        if request.user.role == User.Role.FACULTY:
+            qs = qs.filter(faculty=request.user)
+
+        total = qs.count()
+        by_status = {}
+        for s, _ in Appointment.Status.choices:
+            by_status[s] = qs.filter(status=s).count()
+
+        completed = qs.filter(
+            status=Appointment.Status.COMPLETED,
+            started_at__isnull=False,
+            finished_at__isnull=False,
+        )
+        durations = []
+        for c in completed:
+            dur = (c.finished_at - c.started_at).total_seconds() / 60.0
+            if 1 <= dur <= 120:
+                durations.append(dur)
+        avg_duration = round(sum(durations) / len(durations), 1) if durations else 15.0
+
+        peak_hours = {}
+        for h in range(9, 17):
+            peak_hours[f'{h:02d}:00'] = qs.filter(requested_time__hour=h).count()
+
+        workload = (
+            Appointment.objects.filter(status=Appointment.Status.COMPLETED)
+            .values('faculty__first_name', 'faculty__username', 'faculty__cabin_number')
+            .annotate(completed_count=Count('id'))
+            .order_by('-completed_count')[:10]
+        )
+
+        from .models import AppointmentFeedback
+        fb_qs = AppointmentFeedback.objects.all()
+        if request.user.role == User.Role.FACULTY:
+            fb_qs = fb_qs.filter(appointment__faculty=request.user)
+        avg_rating = fb_qs.aggregate(Avg('rating'))['rating__avg'] or 5.0
+
+        return Response({
+            'total_appointments': total,
+            'status_breakdown': by_status,
+            'avg_duration_minutes': avg_duration,
+            'peak_hours': peak_hours,
+            'top_faculty_workload': list(workload),
+            'avg_student_rating': round(avg_rating, 2),
+            'total_feedback_count': fb_qs.count(),
+        })

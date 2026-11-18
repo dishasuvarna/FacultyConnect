@@ -233,3 +233,66 @@ class QueueEndpointTests(AppointmentBase):
     def test_unknown_faculty_404(self):
         self.client.force_authenticate(self.s1)
         self.assertEqual(self.client.get(reverse('queue-faculty', args=[self.s2.id])).status_code, 404)
+
+
+class AIPredictionAndFeaturesTests(AppointmentBase):
+    def test_waiting_time_prediction(self):
+        from appointments.prediction import evaluate_prediction_accuracy, predict_waiting_time
+
+        # Prediction for position 1 without active serving
+        p1 = predict_waiting_time(self.prof, 1)
+        self.assertEqual(p1['estimated_minutes'], 0)
+
+        # Prediction for position 2 (1 ahead)
+        p2 = predict_waiting_time(self.prof, 2)
+        self.assertGreater(p2['estimated_minutes'], 0)
+        self.assertIn('mins', p2['display_text'])
+
+        # Evaluation metrics calculation
+        test_data = [(15.0, 14.0), (10.0, 12.0), (20.0, 18.0)]
+        eval_metrics = evaluate_prediction_accuracy(test_data)
+        self.assertGreater(eval_metrics['accuracy_rate'], 50.0)
+        self.assertIn('mae', eval_metrics)
+        self.assertIn('rmse', eval_metrics)
+
+    def test_token_check_in(self):
+        book_res = self.book(self.s1)
+        appt = Appointment.objects.get(id=book_res.data['id'])
+        appt.status = Appointment.Status.APPROVED
+        appt.requested_time = timezone.now() + timedelta(minutes=10)
+        appt.save()
+
+        self.client.force_authenticate(self.s1)
+        res = self.client.post(reverse('appointment-token-check-in'), {'token': appt.token}, format='json')
+        self.assertEqual(res.status_code, 200)
+        appt.refresh_from_db()
+        self.assertIsNotNone(appt.checked_in_at)
+
+    def test_feedback_on_completed_appointment(self):
+        book_res = self.book(self.s1)
+        appt = Appointment.objects.get(id=book_res.data['id'])
+        appt.status = Appointment.Status.COMPLETED
+        appt.save()
+
+        self.client.force_authenticate(self.s1)
+        res = self.client.post(
+            reverse('appointment-feedback', args=[appt.id]),
+            {'rating': 5, 'comments': 'Very helpful consultation!'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(res.data['rating'], 5)
+
+    def test_analytics_endpoint(self):
+        self.client.force_authenticate(self.admin)
+        res = self.client.get(reverse('appointment-analytics'))
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('total_appointments', res.data)
+        self.assertIn('avg_duration_minutes', res.data)
+        self.assertIn('peak_hours', res.data)
+
+        # Student cannot view analytics
+        self.client.force_authenticate(self.s1)
+        res_stu = self.client.get(reverse('appointment-analytics'))
+        self.assertEqual(res_stu.status_code, 403)
+

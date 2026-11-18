@@ -60,14 +60,21 @@ def recompute_queue(faculty):
         .update(queue_position=0, updated_at=now)
     )
 
-    # Broadcast real-time queue length and student queue positions
-    positions = {
-        appt.student_id: {
+    # Broadcast real-time queue length and student queue positions with AI wait predictions
+    positions = {}
+    for appt in active:
+        info = {
             'appointment_id': appt.id,
             'queue_position': appt.queue_position,
         }
-        for appt in active
-    }
+        try:
+            from .prediction import predict_waiting_time
+            pred = predict_waiting_time(faculty, appt.queue_position, appointment=appt)
+            info['estimated_wait_minutes'] = pred['estimated_minutes']
+            info['estimated_wait_text'] = pred['display_text']
+        except Exception:
+            pass
+        positions[appt.student_id] = info
     broadcast_queue_updated(faculty.id, len(active), positions)
 
     # "Your turn is approaching": only when someone moves up into the front of the queue.
@@ -77,3 +84,18 @@ def recompute_queue(faculty):
             'faculty_id': faculty.id,
             'queue_position': appointment.queue_position,
         })
+        try:
+            from notifications.models import Notification
+            from notifications.services import send_notification
+            fac_name = faculty.get_full_name() or faculty.username
+            cabin_str = f' in cabin {faculty.cabin_number}' if faculty.cabin_number else ''
+            send_notification(
+                recipient=appointment.student,
+                actor=faculty,
+                category=Notification.Category.TURN_APPROACHING,
+                title='Your turn is approaching!',
+                message=f'You are #{appointment.queue_position} in line for {fac_name}. Please head towards the department{cabin_str}.',
+                appointment=appointment,
+            )
+        except Exception:
+            pass

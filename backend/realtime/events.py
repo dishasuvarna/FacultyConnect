@@ -100,3 +100,17 @@ def broadcast_queue_updated(faculty_id, queue_length, positions=None):
 def broadcast_turn_event(student_id, event_name, payload):
     """Personal queue event for one student (turn_approaching, turn_called)."""
     send_group_event(f'user_{student_id}', event_name, payload)
+
+
+def broadcast_notification(notification):
+    """Broadcast real-time persistent in-app notification to the recipient."""
+    payload = {
+        'id': notification.id,
+        'category': notification.category,
+        'title': notification.title,
+        'message': notification.message,
+        'is_read': notification.is_read,
+        'appointment_id': notification.appointment_id,
+        'created_at': notification.created_at.isoformat() if notification.created_at else None,
+    }
+    send_group_event(f'user_{notification.recipient_id}', 'notification_created', payload)

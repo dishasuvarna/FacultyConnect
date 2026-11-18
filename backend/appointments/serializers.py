@@ -36,6 +36,8 @@ class AppointmentSerializer(serializers.ModelSerializer):
     faculty_designation = serializers.CharField(source='faculty.designation', read_only=True)
     faculty_department = serializers.CharField(source='faculty.department', read_only=True)
     faculty_cabin = serializers.CharField(source='faculty.cabin_number', read_only=True)
+    estimated_wait_minutes = serializers.SerializerMethodField()
+    estimated_wait_text = serializers.SerializerMethodField()
 
     class Meta:
         model = Appointment
@@ -57,6 +59,8 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'duration_minutes',
             'status',
             'queue_position',
+            'estimated_wait_minutes',
+            'estimated_wait_text',
             'token',
             'checked_in_at',
             'started_at',
@@ -69,7 +73,28 @@ class AppointmentSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'student', 'status', 'queue_position', 'token', 'checked_in_at',
             'started_at', 'finished_at', 'skip_count', 'created_at', 'updated_at',
+            'estimated_wait_minutes', 'estimated_wait_text',
         ]
+
+    def get_estimated_wait_minutes(self, obj):
+        if obj.status in Appointment.ACTIVE_STATUSES and obj.queue_position > 0:
+            try:
+                from .prediction import predict_waiting_time
+                pred = predict_waiting_time(obj.faculty, obj.queue_position, appointment=obj)
+                return pred['estimated_minutes']
+            except Exception:
+                return (obj.queue_position - 1) * 15
+        return 0
+
+    def get_estimated_wait_text(self, obj):
+        if obj.status in Appointment.ACTIVE_STATUSES and obj.queue_position > 0:
+            try:
+                from .prediction import predict_waiting_time
+                pred = predict_waiting_time(obj.faculty, obj.queue_position, appointment=obj)
+                return pred['display_text']
+            except Exception:
+                pass
+        return ''
 
     def validate_faculty(self, value):
         if value.role != User.Role.FACULTY:
