@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     'availability',
     'appointments',
     'realtime',
+    'timetable',
 ]
 
 MIDDLEWARE = [

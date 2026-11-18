@@ -3,6 +3,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from .models import Appointment
+from .slots import MAX_DURATION, MIN_DURATION, validate_booking
 
 User = get_user_model()
 
@@ -34,6 +35,9 @@ class AppointmentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Appointment
+        # The DB constraint guards identical start times; validate_booking gives the
+        # friendly error plus suggested slots, so skip DRF's auto-generated check.
+        validators = []
         fields = [
             'id',
             'student',
@@ -46,6 +50,7 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'faculty_department',
             'faculty_cabin',
             'requested_time',
+            'duration_minutes',
             'status',
             'queue_position',
             'reason',
@@ -64,6 +69,13 @@ class AppointmentSerializer(serializers.ModelSerializer):
     def validate_requested_time(self, value):
         return _check_future(value)
 
+    def validate_duration_minutes(self, value):
+        if not MIN_DURATION <= value <= MAX_DURATION or value % 5:
+            raise serializers.ValidationError(
+                f'Duration must be a multiple of 5 between {MIN_DURATION} and {MAX_DURATION} minutes.'
+            )
+        return value
+
     def validate(self, attrs):
         request = self.context.get('request')
         faculty = attrs.get('faculty')
@@ -79,6 +91,12 @@ class AppointmentSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     'You already have an active appointment with this faculty member.'
                 )
+            validate_booking(
+                faculty,
+                request.user,
+                attrs['requested_time'],
+                attrs.get('duration_minutes', Appointment.DEFAULT_DURATION_MINUTES),
+            )
         return attrs
 
 
@@ -108,6 +126,14 @@ class AppointmentStudentUpdateSerializer(_StrictUpdateMixin, serializers.ModelSe
         attrs = super().validate(attrs)
         if self.instance.status != Appointment.Status.PENDING:
             raise serializers.ValidationError('Only pending appointments can be edited.')
+        if 'requested_time' in attrs:
+            validate_booking(
+                self.instance.faculty,
+                self.instance.student,
+                attrs['requested_time'],
+                self.instance.duration_minutes,
+                exclude_pk=self.instance.pk,
+            )
         return attrs
 
 

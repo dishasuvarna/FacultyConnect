@@ -12,6 +12,7 @@ def api_root(request):
             'accounts': '/api/accounts/',
             'availability': '/api/availability/',
             'appointments': '/api/appointments/',
+            'timetable': '/api/timetable/',
             'websocket_events': '/ws/events/',
         },
     })
@@ -23,4 +24,5 @@ urlpatterns = [
     path('api/accounts/', include('accounts.urls')),
     path('api/availability/', include('availability.urls')),
     path('api/appointments/', include('appointments.urls')),
+    path('api/timetable/', include('timetable.urls')),
 ]

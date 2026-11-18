@@ -22,10 +22,17 @@ class AppointmentBase(APITestCase):
         self.s2 = User.objects.create_user('s2', password=PW)
         self.s3 = User.objects.create_user('s3', password=PW)
         self.admin = User.objects.create_superuser('root', password=PW)
+        self._slot = 0
 
     def book(self, student, faculty=None, **extra):
         self.client.force_authenticate(student)
-        data = {'faculty': (faculty or self.prof).id, 'requested_time': future(), 'reason': 'Doubt'}
+        # Each call gets its own hour: overlapping bookings are rejected by design.
+        self._slot += 1
+        data = {
+            'faculty': (faculty or self.prof).id,
+            'requested_time': future(24 + self._slot),
+            'reason': 'Doubt',
+        }
         data.update(extra)
         return self.client.post(reverse('appointment-list-create'), data, format='json')
 

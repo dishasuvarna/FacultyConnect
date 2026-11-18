@@ -222,3 +222,7 @@ __marimo__/
 # Contains Aadhaar numbers - never commit
 backend/seed_data/*.xlsx
 backend/credentials.csv
+
+# Generated login lists (contain personal data)
+credentials.csv
+**/credentials.csv

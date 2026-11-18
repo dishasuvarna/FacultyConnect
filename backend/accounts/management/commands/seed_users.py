@@ -1,4 +1,4 @@
-"""Create login accounts from the department Excel sheets or built-in verified records.
+﻿"""Create login accounts from the department Excel sheets or built-in verified records.
 
     python manage.py seed_users                # faculty + students + 1 admin
     python manage.py seed_users --demo         # also add sample availability + appointments
@@ -31,7 +31,7 @@ DEPARTMENT = 'Computer Science & Engineering'
 DEFAULT_FACULTY_DATA = [
     ('Dr. Karthik Pai B H', '4NMIS0015827', '837502685563', 'Associate Professor'),
     ('Dr. Nagesh H R', '4JKIS0008581', '293405227578', 'Professor'),
-    ('Dr. Demian A. D’Mello', '4CBCS0003227', '160278660114', 'Professor'),
+    ('Dr. Demian A. Dâ€™Mello', '4CBCS0003227', '160278660114', 'Professor'),
     ('Dr. Udaya Kumar K Shenoy', '4NMCS0016747', '798962712346', 'Professor'),
     ('Dr. Sunil Kumar B.L', '4CBIS0002248', '107088095532', 'Assistant Professor'),
     ('Dr. H Nagesh Shenoy', '4CBCS0003006', '890726236996', 'Associate Professor'),
@@ -51,7 +51,6 @@ DEFAULT_FACULTY_DATA = [
     ('Mr. Janardhana Bhat K', '4SNIS0004013', '279069895809', 'Assistant Professor'),
     ('Mr. Ajay S Shet', '4CBCS0012465', '393762434820', 'Assistant Professor'),
     ('Mrs. Sushma', '4JKCS0011904', '332668812734', 'Assistant Professor'),
-    ('Mrs. Sukshma Shetty', '4SHCS0017415', '498104638731', 'Assistant Professor'),
     ('Mrs. Sowmya K', '4SNCS0003309', '663038238205', 'Assistant Professor'),
     ('Mrs. Aruna Kumari G K', '4JKIS0016209', '630256961054', 'Assistant Professor'),
     ('Ms. Kavya A M', '4SFCS0013867', '403848526487', 'Assistant Professor'),
