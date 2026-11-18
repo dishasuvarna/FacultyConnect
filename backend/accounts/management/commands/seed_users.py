@@ -24,6 +24,7 @@ from django.utils import timezone
 from appointments.models import Appointment
 from appointments.services import recompute_queue
 from availability.models import FacultyAvailability
+from timetable.importer import is_removed
 
 User = get_user_model()
 DEPARTMENT = 'Computer Science & Engineering'
@@ -31,7 +32,7 @@ DEPARTMENT = 'Computer Science & Engineering'
 DEFAULT_FACULTY_DATA = [
     ('Dr. Karthik Pai B H', '4NMIS0015827', '837502685563', 'Associate Professor'),
     ('Dr. Nagesh H R', '4JKIS0008581', '293405227578', 'Professor'),
-    ('Dr. Demian A. Dâ€™Mello', '4CBCS0003227', '160278660114', 'Professor'),
+    ('Dr. Demian A. D’Mello', '4CBCS0003227', '160278660114', 'Professor'),
     ('Dr. Udaya Kumar K Shenoy', '4NMCS0016747', '798962712346', 'Professor'),
     ('Dr. Sunil Kumar B.L', '4CBIS0002248', '107088095532', 'Assistant Professor'),
     ('Dr. H Nagesh Shenoy', '4CBCS0003006', '890726236996', 'Associate Professor'),
@@ -124,6 +125,13 @@ class Command(BaseCommand):
                 {'name': item[0], 'vtu_id': item[1], 'aadhaar': item[2], 'designation': item[3]}
                 for item in DEFAULT_FACULTY_DATA
             ]
+
+        # Faculty removed from the project: skip them and delete any existing account.
+        faculty_rows = [r for r in faculty_rows if not is_removed(clean(r.get('name')))]
+        for user in User.objects.filter(role=User.Role.FACULTY):
+            if is_removed(user.first_name or user.username):
+                self.stdout.write(f'Removed faculty account: {user.first_name} ({user.username})')
+                user.delete()
 
         faculty_users = []
         for number, row in enumerate(faculty_rows):

@@ -50,8 +50,19 @@ _ALIAS_PAIRS = [
 ]
 ALIASES = {normalize_name(a): normalize_name(b) for a, b in _ALIAS_PAIRS}
 
-# Not part of the faculty list for this project.
-DEFAULT_EXCLUDED = ['Mr. P Guruprasad Upadhya', 'Ms. Rashmi G S', 'Ms. Raksha Salian']
+# Removed from the project completely: never imported, never seeded, and any existing
+# account is deleted by `seed_users`. Matching ignores titles, punctuation and word order.
+REMOVED_FACULTY = [
+    'Mr. P Guruprasad Upadhya',
+    'Ms. Raksha Salian',
+    'Ms. Rashmi G S',
+    'Mrs. Sukshma Shetty',
+]
+DEFAULT_EXCLUDED = REMOVED_FACULTY  # kept for import_timetable
+
+
+def is_removed(name):
+    return normalize_name(name) in {normalize_name(n) for n in REMOVED_FACULTY}
 
 
 def read_rows(path):
