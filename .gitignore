@@ -226,3 +226,6 @@ backend/credentials.csv
 # Generated login lists (contain personal data)
 credentials.csv
 **/credentials.csv
+
+credentials.csv
+**/credentials.csv
