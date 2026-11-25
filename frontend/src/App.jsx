@@ -37,7 +37,7 @@ function getHashRoute() {
 }
 
 export function App() {
-  const [user, setUser] = useState(Auth.user());
+  const [user, setUser] = useState(() => Auth.user);
   const [currentRoute, setCurrentRoute] = useState(getHashRoute() || (user ? DEFAULT_ROUTE[user.role] : 'login'));
   const [isWsConnected, setIsWsConnected] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);

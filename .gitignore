@@ -236,3 +236,6 @@ node_modules/
 frontend/dist/
 frontend/node_modules/
 .vite/
+
+# Keep original nested project local
+/FacultyConnect/

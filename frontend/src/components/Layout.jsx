@@ -69,26 +69,12 @@ export function Layout({ user, currentRoute, onNavigate, onLogout, isWsConnected
               <small>{roleLabel}</small>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '6px', marginTop: '10px' }}>
-            <button
-              type="button"
-              className="btn sm"
-              style={{
-                position: 'relative',
-                flex: 1,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-              }}
-              onClick={() => setNotifOpen(true)}
-            >
+          <div className="me-acts">
+            <button type="button" className="btn sm" onClick={() => setNotifOpen(true)}>
               <Icon name="bell" size={15} />
               <span>Alerts</span>
               {unreadCount > 0 && (
-                <span className="notif-pill" style={{ display: 'inline-block' }}>
-                  {unreadCount > 99 ? '99+' : unreadCount}
-                </span>
+                <span className="notif-pill">{unreadCount > 99 ? '99+' : unreadCount}</span>
               )}
             </button>
             <button type="button" className="btn sm" onClick={onLogout}>
@@ -109,14 +95,12 @@ export function Layout({ user, currentRoute, onNavigate, onLogout, isWsConnected
             <button
               type="button"
               className="btn sm"
-              style={{ position: 'relative', padding: '6px 10px' }}
               onClick={() => setNotifOpen(true)}
+              aria-label="Alerts"
             >
               <Icon name="bell" size={16} />
               {unreadCount > 0 && (
-                <span className="notif-pill" style={{ display: 'inline-block' }}>
-                  {unreadCount > 99 ? '99+' : unreadCount}
-                </span>
+                <span className="notif-pill">{unreadCount > 99 ? '99+' : unreadCount}</span>
               )}
             </button>
             <button type="button" className="btn sm" onClick={onLogout}>
@@ -156,8 +140,9 @@ export function Layout({ user, currentRoute, onNavigate, onLogout, isWsConnected
   );
 }
 
-export function PageHeader({ title, subtitle, isLive = true, isWs = false }) {
+export function PageHeader({ title, subtitle, lead, isLive = true, isWs = false }) {
   const mode = isWs ? '⚡ WebSocket Live' : 'Polling';
+  subtitle = subtitle || lead;
   return (
     <header className="page-head">
       <div>

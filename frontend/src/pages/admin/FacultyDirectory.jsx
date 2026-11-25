@@ -332,7 +332,7 @@ export function FacultyDirectory() {
                     <td>
                       <code>{aadhaarFmt}</code>
                     </td>
-                    <td>{f.cabin_number || 'Not set'}</td>
+                    <td className="nowrap">{f.cabin_number || 'Not set'}</td>
                     <td>
                       <span className="st-inline">
                         <Lamp status={st} />

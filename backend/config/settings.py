@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     'realtime',
     'timetable',
     'notifications',
+    'request_intelligence',
 ]
 
 MIDDLEWARE = [

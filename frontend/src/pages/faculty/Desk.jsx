@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { API } from '../../api/endpoints';
 import { Realtime } from '../../api/realtime';
 import { DoorPlate } from '../../components/DoorPlate';
+import { IntelligentRequests } from '../../components/IntelligentRequests';
 import { Icon } from '../../components/Icons';
 import { PageHeader } from '../../components/Layout';
 import { Modal } from '../../components/Modal';
@@ -177,6 +178,8 @@ export function Desk({ user }) {
         subtitle="Set your status. Students see it on their board right away, and their requests land in your queue."
       />
 
+      <IntelligentRequests user={user} />
+
       {loading ? (
         <div className="skeleton" style={{ height: '320px' }} />
       ) : (
@@ -265,26 +268,10 @@ export function Desk({ user }) {
 
             {/* Live Queue Section */}
             <section className="panel">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '8px' }}>
-                <div>
-                  <h2>Waiting Now</h2>
-                  <p className="lead">Students check in when they arrive. Call the next checked-in student when you are ready.</p>
-                </div>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => {
-                    setCheckInError('');
-                    setCheckInToken('');
-                    setCheckInModalOpen(true);
-                  }}
-                >
-                  <Icon name="qr" size={14} />
-                  Cabin Check-in
-                </button>
-              </div>
+              <h2>Waiting Now</h2>
+              <p className="lead">Students check in when they arrive. Call the next checked-in student when you are ready.</p>
 
-              <div style={{ margin: '14px 0' }}>
+              <div className="panel-tools">
                 <button
                   type="button"
                   className="btn primary"
@@ -292,6 +279,18 @@ export function Desk({ user }) {
                   onClick={handleCallNext}
                 >
                   {callingNext ? 'Calling...' : 'Call next student'}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setCheckInError('');
+                    setCheckInToken('');
+                    setCheckInModalOpen(true);
+                  }}
+                >
+                  <Icon name="qr" size={16} />
+                  Cabin Check-in
                 </button>
               </div>
 

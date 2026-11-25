@@ -14,6 +14,7 @@ def api_root(request):
             'appointments': '/api/appointments/',
             'timetable': '/api/timetable/',
             'notifications': '/api/notifications/',
+            'intelligent_requests': '/api/requests/',
             'websocket_events': '/ws/events/',
         },
     })
@@ -27,4 +28,5 @@ urlpatterns = [
     path('api/appointments/', include('appointments.urls')),
     path('api/timetable/', include('timetable.urls')),
     path('api/notifications/', include('notifications.urls')),
+    path('api/requests/', include('request_intelligence.urls')),
 ]

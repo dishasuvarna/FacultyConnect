@@ -1,7 +1,10 @@
 import React, { useEffect } from 'react';
 import { Icon } from './Icons';
 
-export function Modal({ isOpen, onClose, title, subtitle, wide = false, children, footer }) {
+export function Modal({ isOpen: isOpenProp, open, onClose, title, subtitle, wide = false, children, footer }) {
+  // Pages use both `isOpen` and `open`; accept either so no dialog is left stuck closed.
+  const isOpen = Boolean(isOpenProp ?? open);
+
   useEffect(() => {
     function handleKeyDown(e) {
       if (e.key === 'Escape' && isOpen && onClose) {
@@ -56,7 +59,6 @@ export function Modal({ isOpen, onClose, title, subtitle, wide = false, children
         <div
           className="modal-body"
           style={{
-            padding: '26px',
             overflowY: 'auto',
             flex: 1,
           }}
@@ -75,10 +77,23 @@ export function Modal({ isOpen, onClose, title, subtitle, wide = false, children
   );
 }
 
-export function ConfirmModal({ isOpen, onClose, onConfirm, title, text, action = 'Confirm', danger = false }) {
+export function ConfirmModal({
+  isOpen,
+  open,
+  onClose,
+  onConfirm,
+  title,
+  text,
+  message,
+  action,
+  confirmText,
+  danger = false,
+}) {
+  const body = text ?? message;
+  const label = action ?? confirmText ?? 'Confirm';
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title}>
-      <p style={{ margin: '14px 0 20px', color: 'var(--ink)' }}>{text}</p>
+    <Modal isOpen={isOpen} open={open} onClose={onClose} title={title}>
+      <p style={{ margin: '14px 0 20px', color: 'var(--ink)' }}>{body}</p>
       <div className="modal-actions">
         <button type="button" className="btn" onClick={onClose}>
           Cancel
@@ -91,7 +106,7 @@ export function ConfirmModal({ isOpen, onClose, onConfirm, title, text, action =
             onClose();
           }}
         >
-          {action}
+          {label}
         </button>
       </div>
     </Modal>

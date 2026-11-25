@@ -12,6 +12,8 @@ export function Profile({ user, onProfileUpdated }) {
     email_on_rejected: true,
     email_on_turn_approaching: true,
     email_on_turn_called: true,
+    email_on_cancelled: false,
+    in_app_enabled: true,
   });
   const [firstName, setFirstName] = useState(user?.first_name || '');
   const [cabin, setCabin] = useState(user?.cabin_number || '');
@@ -161,13 +163,15 @@ export function Profile({ user, onProfileUpdated }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
           <section className="panel">
             <h2>Notification Alerts</h2>
-            <p className="lead">Choose which events trigger email delivery.</p>
+            <p className="lead">Choose which alerts you receive in the app and by email (email needs an address on your profile).</p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '16px' }}>
               {[
+                ['in_app_enabled', 'Live in-app pop-up alerts'],
                 ['email_on_approved', 'Appointment Approved alerts'],
                 ['email_on_turn_approaching', 'Turn Approaching (Position ≤ 2) alerts'],
                 ['email_on_turn_called', 'Call Next / Ready in cabin alerts'],
                 ['email_on_rejected', 'Appointment declined alerts'],
+                ['email_on_cancelled', 'Appointment cancelled alerts'],
               ].map(([k, label]) => (
                 <label key={k} style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
                   <input

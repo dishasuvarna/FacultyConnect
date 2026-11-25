@@ -129,11 +129,19 @@ export const Realtime = (() => {
     return Boolean(ws && ws.readyState === WebSocket.OPEN);
   }
 
+  // Subscribe to connect / disconnect changes. Fires once with the current state,
+  // then on every change. Returns an unsubscribe function.
+  function onWsStatus(callback) {
+    callback(isConnected());
+    return on('connection_changed', (info) => callback(Boolean(info && info.connected)));
+  }
+
   return {
     connect,
     disconnect,
     on,
     off,
     isConnected,
+    onWsStatus,
   };
 })();

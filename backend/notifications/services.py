@@ -69,6 +69,8 @@ def send_notification(
         recipient=recipient,
         category=category,
         title=title,
+        message=message,
+        appointment=appointment,
         created_at__gte=now - timedelta(minutes=3),
     ).first()
     if recent:
@@ -83,19 +85,23 @@ def send_notification(
         appointment=appointment,
     )
 
-    # Real-time WebSocket push
-    try:
-        broadcast_notification(notif)
-    except Exception as e:
-        logger.warning(f'WebSocket notification push failed: {e}')
+    pref, _ = NotificationPreference.objects.get_or_create(user=recipient)
+
+    # Real-time WebSocket push (skipped when the user switched in-app alerts off)
+    if pref.in_app_enabled:
+        try:
+            broadcast_notification(notif)
+        except Exception as e:
+            logger.warning(f'WebSocket notification push failed: {e}')
 
     # Check notification preferences before email dispatch
-    pref, _ = NotificationPreference.objects.get_or_create(user=recipient)
     if send_email and recipient.email:
         should_send = True
         if category == Notification.Category.STATUS_CHANGE and 'Approved' in title and not pref.email_on_approved:
             should_send = False
-        elif category == Notification.Category.STATUS_CHANGE and 'Rejected' in title and not pref.email_on_rejected:
+        elif category == Notification.Category.STATUS_CHANGE and ('Declined' in title or 'Rejected' in title) and not pref.email_on_rejected:
+            should_send = False
+        elif 'cancelled' in title.lower() and not pref.email_on_cancelled:
             should_send = False
         elif category == Notification.Category.TURN_APPROACHING and not pref.email_on_turn_approaching:
             should_send = False

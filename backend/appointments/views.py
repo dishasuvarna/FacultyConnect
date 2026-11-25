@@ -78,6 +78,8 @@ class AppointmentListCreateView(generics.ListCreateAPIView):
         recompute_queue(appointment.faculty)
         appointment.refresh_from_db()
         broadcast_appointment_created(appointment)
+        from notifications import triggers
+        triggers.new_request(appointment)
 
 
 class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -140,6 +142,12 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
                         message=f'Your visit request with {fac_name} was declined.',
                         appointment=appointment,
                     )
+                elif appointment.status == Appointment.Status.COMPLETED:
+                    from notifications import triggers
+                    triggers.completed(appointment)
+                elif appointment.status == Appointment.Status.NO_SHOW:
+                    from notifications import triggers
+                    triggers.skipped(appointment)
             except Exception:
                 pass
 
@@ -160,6 +168,9 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
         if role == User.Role.STUDENT and instance.status == Appointment.Status.SERVING:
             raise PermissionDenied('You are being served right now and cannot cancel.')
         faculty = instance.faculty
+        if instance.status in Appointment.ACTIVE_STATUSES:
+            from notifications import triggers
+            triggers.cancelled(instance, 'STUDENT' if role == User.Role.STUDENT else 'ADMIN')
         appt_id = instance.id
         student_id = instance.student_id
         faculty_id = faculty.id
@@ -274,6 +285,7 @@ class _AppointmentActionView(APIView):
     def post(self, request, pk):
         if request.user.role not in self.allowed_roles:
             raise PermissionDenied('You cannot do this.')
+        self.request = request
         appointment = get_object_or_404(visible_appointments(request.user), pk=pk)
         updated = self.run(appointment)
         return Response(AppointmentSerializer(updated, context={'request': request}).data)
@@ -294,7 +306,7 @@ class CancelView(_AppointmentActionView):
     allowed_roles = (User.Role.STUDENT, User.Role.ADMIN)
 
     def run(self, appointment):
-        return queueing.cancel(appointment)
+        return queueing.cancel(appointment, self.request.user.role)
 
 
 class SkipView(_AppointmentActionView):
@@ -330,6 +342,8 @@ class TokenCheckInView(APIView):
         appointment = get_object_or_404(Appointment, token=token)
         if request.user.role == User.Role.STUDENT and appointment.student_id != request.user.id:
             raise PermissionDenied('This token belongs to another student.')
+        if request.user.role == User.Role.FACULTY and appointment.faculty_id != request.user.id:
+            raise PermissionDenied('This token is for another faculty member.')
         updated = queueing.check_in(appointment)
         return Response(AppointmentSerializer(updated, context={'request': request}).data)
 
@@ -341,7 +355,7 @@ class FeedbackView(APIView):
 
     def post(self, request, pk):
         appointment = get_object_or_404(Appointment, pk=pk)
-        if request.user.role == User.Role.STUDENT and appointment.student_id != request.user.id:
+        if request.user.role != User.Role.STUDENT or appointment.student_id != request.user.id:
             raise PermissionDenied('Only the student who attended can review this visit.')
         if appointment.status != Appointment.Status.COMPLETED:
             raise ValidationError({'detail': 'Feedback can only be submitted for completed consultations.'})

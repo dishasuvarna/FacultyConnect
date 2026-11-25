@@ -1,4 +1,4 @@
-﻿"""Create login accounts from the department Excel sheets or built-in verified records.
+"""Create login accounts from the department Excel sheets or built-in verified records.
 
     python manage.py seed_users                # faculty + students + 1 admin
     python manage.py seed_users --demo         # also add sample availability + appointments
@@ -18,6 +18,7 @@ from pathlib import Path
 import openpyxl
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
@@ -52,12 +53,83 @@ DEFAULT_FACULTY_DATA = [
     ('Mr. Janardhana Bhat K', '4SNIS0004013', '279069895809', 'Assistant Professor'),
     ('Mr. Ajay S Shet', '4CBCS0012465', '393762434820', 'Assistant Professor'),
     ('Mrs. Sushma', '4JKCS0011904', '332668812734', 'Assistant Professor'),
+    ('Mrs. Sukshma Shetty', '4SHCS0017415', '498104638731', 'Assistant Professor'),
     ('Mrs. Sowmya K', '4SNCS0003309', '663038238205', 'Assistant Professor'),
     ('Mrs. Aruna Kumari G K', '4JKIS0016209', '630256961054', 'Assistant Professor'),
     ('Ms. Kavya A M', '4SFCS0013867', '403848526487', 'Assistant Professor'),
     ('Mr. Adithya M', '4CBCS0026418', '979312681448', 'Assistant Professor'),
     ('Ms. Bhavana D', '4CBCS0027813', '832669436050', 'Assistant Professor'),
     ('Mr. Rajgopal K.T.', '4CBCS0003203', '792566738281', 'Professor & HOD'),
+]
+
+KNOWN_DESIGNATIONS = {item[1]: item[3] for item in DEFAULT_FACULTY_DATA}
+
+DEFAULT_STUDENT_DATA = [
+    ('A Jathish Krishna K S', '4CB24CS001', '015881399869', 5),
+    ('Abhinav Ravindra', '4CB24CS002', '087973091141', 5),
+    ('Abhiram P.S', '4CB24CS003', '070753645568', 5),
+    ('Adarsh Naik', '4CB24CS004', '015188447294', 5),
+    ('Aditya Nagesh Harikantra', '4CB24CS005', '005576169871', 5),
+    ('Ajedh Prakasan N V', '4CB24CS006', '068976846978', 5),
+    ('Akshay', '4CB24CS007', '080932081967', 5),
+    ('Amulya', '4CB24CS008', '027317784864', 5),
+    ('Ananya K', '4CB24CS009', '088766344002', 5),
+    ('Ananya N', '4CB24CS010', '097875347787', 5),
+    ('Ananya S Nayak', '4CB24CS011', '068045717847', 5),
+    ('Andrea Gonsalves', '4CB24CS012', '026714751362', 5),
+    ('Ankitha K V', '4CB24CS013', '070107981933', 5),
+    ('Anujna K', '4CB24CS014', '019084520599', 5),
+    ('Anup', '4CB24CS015', '072837929841', 5),
+    ('Anushree Arun Shetti', '4CB24CS016', '062294866283', 5),
+    ('Anvitha S', '4CB24CS017', '060161055008', 5),
+    ('Arpitha A', '4CB24CS018', '075475177992', 5),
+    ('Ashwini Prabhu B', '4CB24CS019', '029836957931', 5),
+    ('Athira P Shetty', '4CB24CS020', '086032080737', 5),
+    ('Athul Nayak', '4CB24CS021', '002838222646', 5),
+    ('B Rachitha R Pai', '4CB24CS022', '086164252477', 5),
+    ('Bhagyashree Nayak K', '4CB24CS023', '064725877188', 5),
+    ('Bhavish R Anchan', '4CB24CS024', '041330175682', 5),
+    ('Blani Joystan Dcunha', '4CB24CS025', '005258983194', 5),
+    ('Chaithra S', '4CB24CS026', '089394948214', 5),
+    ('Chaithra S Ucchil', '4CB24CS027', '016210521854', 5),
+    ('Chathurthi H V', '4CB24CS028', '091452441064', 5),
+    ('Chinthan C Naik', '4CB24CS029', '060013041189', 5),
+    ('Damodar Hegde', '4CB24CS030', '055799065939', 5),
+    ('Deeksha Nayak', '4CB24CS031', '076158464506', 5),
+    ('Deeksha T R', '4CB24CS032', '004541465908', 5),
+    ('Deepak Keshav Moger', '4CB24CS033', '053801291102', 5),
+    ('Devashree D Salunke', '4CB24CS034', '085940692566', 5),
+    ('Devishree', '4CB24CS035', '063632280886', 5),
+    ('Dhanush', '4CB24CS036', '042300487645', 5),
+    ('Dhanush Pai', '4CB24CS037', '029128084585', 5),
+    ('Dhanyshree', '4CB24CS038', '000370382653', 5),
+    ('Dharmesh R G', '4CB24CS039', '084535577879', 5),
+    ('Dilna Jyothish', '4CB24CS040', '043262705860', 5),
+    ('Disha G', '4CB24CS041', '021458421083', 5),
+    ('Drishti Hegde', '4CB24CS042', '094906688281', 5),
+    ('G K Deeksha', '4CB24CS043', '012658440932', 5),
+    ('G S Nikhil', '4CB24CS044', '044845263097', 5),
+    ('Gautham Prabhu B', '4CB24CS045', '065828025822', 5),
+    ('Gayathri', '4CB24CS046', '001805154382', 5),
+    ('Gourav Poojary', '4CB24CS047', '099321571164', 5),
+    ('Gowthami P', '4CB24CS048', '094157718835', 5),
+    ('Hanshika Vijetha Shetty', '4CB24CS049', '079511174432', 5),
+    ('Harsha Vipin', '4CB24CS050', '056885576523', 5),
+    ('Harshitha M D', '4CB24CS051', '073556963279', 5),
+    ('Himamshu S', '4CB24CS052', '026451547428', 5),
+    ('Hosadurg Pavan Bhat', '4CB24CS053', '043528144976', 5),
+    ('Ishith Kumar', '4CB24CS054', '060856517883', 5),
+    ('J Anagha Bhat', '4CB24CS055', '065506204842', 5),
+    ('Janani', '4CB24CS056', '059967750031', 5),
+    ('Jeevitha', '4CB24CS057', '045037849518', 5),
+    ('Jeevitha', '4CB24CS058', '038012537392', 5),
+    ('Kiran', '4CB25CS400', '041968982104', 5),
+    ('Moses S', '4CB25CS401', '060288375555', 5),
+    ('Rakshith', '4CB25CS402', '097475407207', 5),
+    ('Shalya A', '4CB25CS403', '054735486439', 5),
+    ('Shivakumar Kapali', '4CB25CS404', '006188479188', 5),
+    ('Shreevidhya S', '4CB25CS405', '095755521824', 5),
+    ('Sonal Chinchankar', '4CB25CS406', '088619307336', 5),
 ]
 
 
@@ -79,7 +151,7 @@ def read_sheet(path, wanted, optional=None):
     header = [clean(c).lower() for c in next(rows)]
     index = {}
     for key, word in wanted.items():
-        match = [i for i, h in enumerate(header) if word in h]
+        match = [i for i, h in enumerate(header) if any(w in h for w in word.split('|'))]
         if not match:
             if key in optional:
                 continue
@@ -104,6 +176,8 @@ class Command(BaseCommand):
                             help='Add sample availability statuses and appointments.')
         parser.add_argument('--reset-passwords', action='store_true',
                             help='Reset existing accounts back to their Aadhaar password.')
+        parser.add_argument('--skip-timetable', action='store_true',
+                            help='Do not import the faculty class timetables.')
         parser.add_argument('--export', metavar='FILE',
                             help='Write a CSV of login IDs.')
 
@@ -115,7 +189,7 @@ class Command(BaseCommand):
         # ---- Faculty -------------------------------------------------------
         faculty_rows = read_sheet(
             opts['faculty'],
-            {'name': 'name', 'vtu_id': 'vtu', 'aadhaar': 'adhar', 'designation': 'designation'},
+            {'name': 'name', 'vtu_id': 'vtu', 'aadhaar': 'adhar|aadhaar', 'designation': 'designation'},
             optional=['designation'],
         )
 
@@ -138,7 +212,7 @@ class Command(BaseCommand):
             vtu_id = clean(row.get('vtu_id') or '').upper()
             aadhaar = digits(row['aadhaar'])
             name = clean(row['name'])
-            desig = clean(row.get('designation') or 'Assistant Professor')
+            desig = clean(row.get('designation') or KNOWN_DESIGNATIONS.get(vtu_id) or 'Assistant Professor')
             if not vtu_id or len(aadhaar) != 12:
                 self.stderr.write(f'Skipped faculty "{name}": Invalid VTU ID or Aadhaar.')
                 continue
@@ -156,9 +230,15 @@ class Command(BaseCommand):
         # ---- Students ------------------------------------------------------
         student_rows = read_sheet(
             opts['students'],
-            {'usn': 'usn', 'name': 'name', 'aadhaar': 'adhar', 'sem': 'sem'},
+            {'usn': 'usn', 'name': 'name', 'aadhaar': 'adhar|aadhaar', 'sem': 'sem'},
             optional=['sem'],
         )
+        # Fallback to the built-in CSE student list when students.xlsx is not provided
+        if not student_rows:
+            student_rows = [
+                {'name': n, 'usn': u, 'aadhaar': a, 'sem': sem}
+                for n, u, a, sem in DEFAULT_STUDENT_DATA
+            ]
         student_users = []
         for row in student_rows:
             usn = clean(row['usn']).upper()
@@ -188,6 +268,13 @@ class Command(BaseCommand):
             admin.set_password(admin_number)
             admin.save()
         login_ids.append(('ADMIN', admin_id, 'Department Admin', 'Administrator'))
+
+        # Load every faculty member's weekly class timetable so booking rules work.
+        if not opts['skip_timetable']:
+            try:
+                call_command('import_timetable', stdout=self.stdout)
+            except CommandError as exc:
+                self.stderr.write(f'Timetable import skipped: {exc}')
 
         if opts['demo']:
             self._demo(rng, faculty_users, student_users)

@@ -79,3 +79,64 @@ class NotificationTests(APITestCase):
         self.assertTrue(patch_res.data['email_on_cancelled'])
         pref = NotificationPreference.objects.get(user=self.student)
         self.assertTrue(pref.email_on_cancelled)
+
+
+class NotificationTriggerTests(APITestCase):
+    """Workflow events create the right in-app notifications for the right person."""
+
+    def setUp(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from appointments.models import Appointment
+
+        self.student = User.objects.create_user('trig_stu', password='StrongPass123!')
+        self.faculty = User.objects.create_user(
+            'trig_fac', password='StrongPass123!', role=User.Role.FACULTY, department='CSE'
+        )
+        self.appt = Appointment.objects.create(
+            student=self.student,
+            faculty=self.faculty,
+            requested_time=timezone.now() + timedelta(days=1),
+            reason='Doubt',
+        )
+
+    def titles(self, user):
+        return set(Notification.objects.filter(recipient=user).values_list('title', flat=True))
+
+    def test_new_request_notifies_faculty(self):
+        from . import triggers
+        triggers.new_request(self.appt)
+        self.assertIn('New visit request', self.titles(self.faculty))
+        self.assertEqual(Notification.objects.filter(recipient=self.student).count(), 0)
+
+    def test_check_in_notifies_faculty(self):
+        from . import triggers
+        triggers.student_checked_in(self.appt)
+        self.assertIn('Student arrived', self.titles(self.faculty))
+
+    def test_cancel_by_student_notifies_faculty_and_by_admin_notifies_student(self):
+        from . import triggers
+        triggers.cancelled(self.appt, 'STUDENT')
+        self.assertIn('Appointment cancelled', self.titles(self.faculty))
+        triggers.cancelled(self.appt, 'ADMIN')
+        self.assertIn('Appointment cancelled', self.titles(self.student))
+
+    def test_skip_and_completed_notify_student(self):
+        from . import triggers
+        self.appt.status = 'APPROVED'
+        triggers.skipped(self.appt)
+        triggers.completed(self.appt)
+        self.assertEqual(self.titles(self.student), {'You were skipped', 'Consultation completed'})
+
+    def test_in_app_disabled_still_stores_notification(self):
+        from . import triggers
+        NotificationPreference.objects.create(user=self.faculty, in_app_enabled=False)
+        triggers.new_request(self.appt)
+        self.assertEqual(Notification.objects.filter(recipient=self.faculty).count(), 1)
+
+    def test_different_appointments_are_not_deduplicated(self):
+        n1 = send_notification(self.student, 'Appointment Approved', 'First', send_email=False)
+        n2 = send_notification(self.student, 'Appointment Approved', 'Second', send_email=False)
+        self.assertNotEqual(n1.id, n2.id)

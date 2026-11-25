@@ -55,7 +55,10 @@ def check_in(appointment, now=None):
         })
     a.checked_in_at = now
     a.save(update_fields=['checked_in_at', 'updated_at'])
-    return _finish(a)
+    result = _finish(a)
+    from notifications import triggers
+    triggers.student_checked_in(result)
+    return result
 
 
 @transaction.atomic
@@ -124,11 +127,14 @@ def skip(appointment, now=None):
     a.save(update_fields=[
         'skip_count', 'started_at', 'checked_in_at', 'finished_at', 'status', 'updated_at',
     ])
-    return _finish(a)
+    result = _finish(a)
+    from notifications import triggers
+    triggers.skipped(result)
+    return result
 
 
 @transaction.atomic
-def cancel(appointment):
+def cancel(appointment, by_role='STUDENT'):
     """Student (or admin) cancels a waiting appointment. The history is kept."""
     a = _lock(appointment)
     if a.status == Status.SERVING:
@@ -137,4 +143,7 @@ def cancel(appointment):
         raise ValidationError({'detail': 'Only waiting appointments can be cancelled.'})
     a.status = Status.CANCELLED
     a.save(update_fields=['status', 'updated_at'])
-    return _finish(a)
+    result = _finish(a)
+    from notifications import triggers
+    triggers.cancelled(result, by_role)
+    return result

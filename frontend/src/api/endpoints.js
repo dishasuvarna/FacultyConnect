@@ -42,6 +42,11 @@ export const API = {
   submitFeedback: (id, d) => request(`/appointments/${id}/feedback/`, { method: 'POST', body: d }),
   analytics: () => request('/appointments/analytics/'),
 
+  // Intelligent requests
+  intelligentRequests: () => request('/requests/'),
+  createIntelligentRequest: (d, key) => request('/requests/', { method: 'POST', body: d, headers: { 'Idempotency-Key': key } }),
+  updateIntelligentRequest: (id, d) => request(`/requests/${id}/`, { method: 'PATCH', body: d }),
+
   // Admin User Directory
   users: (p) => request(`/accounts/users/${qs(p)}`),
   createUser: (d) => request('/accounts/users/', { method: 'POST', body: d }),

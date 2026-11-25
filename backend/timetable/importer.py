@@ -56,7 +56,6 @@ REMOVED_FACULTY = [
     'Mr. P Guruprasad Upadhya',
     'Ms. Raksha Salian',
     'Ms. Rashmi G S',
-    'Mrs. Sukshma Shetty',
 ]
 DEFAULT_EXCLUDED = REMOVED_FACULTY  # kept for import_timetable
 

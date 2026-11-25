@@ -1,8 +1,13 @@
 /* HTTP client for FacultyConnect: JWT handling, automatic refresh, error formatting */
 
+// By default the browser talks to the Vite dev server, which proxies /api and /ws to Django
+// (see vite.config.js). Set VITE_API_BASE / VITE_WS_BASE (e.g. in frontend/.env) to point at a
+// backend hosted elsewhere, e.g. VITE_API_BASE=https://api.example.com/api
+const wsProtocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+
 export const FC_CONFIG = {
-  API_BASE: 'http://127.0.0.1:8000/api',
-  WS_BASE: 'ws://127.0.0.1:8000/ws/events/',
+  API_BASE: import.meta.env.VITE_API_BASE || '/api',
+  WS_BASE: import.meta.env.VITE_WS_BASE || `${wsProtocol}://${window.location.host}/ws/events/`,
   POLL_MS: 8000,
 };
 
@@ -14,6 +19,13 @@ export const Auth = {
     return localStorage.getItem('fc_refresh');
   },
   get user() {
+    try {
+      return JSON.parse(localStorage.getItem('fc_user'));
+    } catch {
+      return null;
+    }
+  },
+  getUser() {
     try {
       return JSON.parse(localStorage.getItem('fc_user'));
     } catch {
@@ -74,8 +86,8 @@ export async function refreshToken() {
   return refreshing;
 }
 
-export async function request(path, { method = 'GET', body, auth = true, retry = true } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
+export async function request(path, { method = 'GET', body, auth = true, retry = true, headers: extraHeaders = {} } = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extraHeaders };
   if (auth && Auth.access) headers.Authorization = `Bearer ${Auth.access}`;
 
   let res;
@@ -87,13 +99,13 @@ export async function request(path, { method = 'GET', body, auth = true, retry =
     });
   } catch {
     throw new ApiError(
-      `Cannot reach the server at ${FC_CONFIG.API_BASE}. Start the backend and try again.`
+      'Cannot reach the server. Make sure the backend is running on http://127.0.0.1:8000 and try again.'
     );
   }
 
   if (res.status === 401 && auth && retry) {
     if (await refreshToken()) {
-      return request(path, { method, body, auth, retry: false });
+      return request(path, { method, body, auth, retry: false, headers: extraHeaders });
     }
     Auth.clear();
     window.location.hash = '#/login';

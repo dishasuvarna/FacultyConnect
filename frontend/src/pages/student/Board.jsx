@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { API } from '../../api/endpoints';
 import { Realtime } from '../../api/realtime';
 import { DoorPlate } from '../../components/DoorPlate';
+import { IntelligentRequests } from '../../components/IntelligentRequests';
 import { Icon } from '../../components/Icons';
 import { PageHeader } from '../../components/Layout';
 import { Modal } from '../../components/Modal';
@@ -137,6 +138,8 @@ export function Board({ user, onNavigate }) {
         title="Faculty Board"
         subtitle="See who is in before you walk over. Book a visit and track your place in line."
       />
+
+      <IntelligentRequests user={user} faculty={list} />
 
       <div className="toolbar">
         <div className="search">

@@ -26,7 +26,7 @@ export function Analytics() {
   const total = data?.total_appointments || 0;
   const completed = data?.status_breakdown?.COMPLETED || 0;
   const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
-  const peakEntries = Object.entries(data?.peak_hours || {});
+  const peakEntries = Object.entries(data?.peak_hours || {}).sort(([a], [b]) => Number(a) - Number(b));
   const maxPeak = Math.max(...peakEntries.map(([, v]) => v), 1);
 
   return (
@@ -59,15 +59,15 @@ export function Analytics() {
             </div>
           </div>
 
-          <div className="two-col" style={{ marginBottom: 22 }}>
+          <div className="two-col">
             <section className="panel">
               <h2>Peak Consultation Hours</h2>
               <p className="lead">Distribution of student consultation visits throughout the day.</p>
               <div className="bars" style={{ marginTop: 16 }}>
                 {peakEntries.map(([hour, count]) => (
-                  <div key={hour} className="bar-row">
+                  <div key={hour} className="bar-row compact">
                     <span>
-                      <b>{hour}</b>
+                      <b>{/^\d+$/.test(String(hour)) ? `${String(hour).padStart(2, '0')}:00` : hour}</b>
                     </span>
                     <div className="bar">
                       <i

@@ -10,12 +10,14 @@ const DEMOS = [
   { label: 'Department Admin', role: 'ADMIN', u: 'ADM2026', p: '987654321012', desc: 'Administrator' },
 ];
 
-export function Login({ onLoginSuccess }) {
+export function Login({ onLogin, onLoginSuccess }) {
   const [role, setRole] = useState('STUDENT');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const notifyLogin = onLogin || onLoginSuccess;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -24,7 +26,7 @@ export function Login({ onLoginSuccess }) {
     try {
       const data = await API.login(username.trim(), password.trim());
       Auth.save({ access: data.access, refresh: data.refresh, user: data.user });
-      if (onLoginSuccess) onLoginSuccess(data.user);
+      if (notifyLogin) notifyLogin(data.user);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -51,8 +53,8 @@ export function Login({ onLoginSuccess }) {
           Real-time faculty availability, digital queue tokens, and timetable calendar for the
           Department of Computer Science & Engineering.
         </p>
-        <div className="signs" style={{ marginTop: '24px' }}>
-          <div className="plate" style={{ maxWidth: '320px', background: '#fff' }}>
+        <div className="signs">
+          <div className="plate">
             <div className="plate-top">
               <span className="cabin">Cabin CSE-103</span>
               <span className="state">
@@ -72,11 +74,9 @@ export function Login({ onLoginSuccess }) {
       <div className="login-form-wrap">
         <form className="login-box" onSubmit={handleSubmit}>
           <h2>Sign in</h2>
-          <p className="muted small" style={{ marginBottom: '16px' }}>
-            Log in with your institution credentials.
-          </p>
+          <p className="muted small">Log in with your institution credentials.</p>
 
-          <div className="role-switch" role="tablist" style={{ marginBottom: '16px' }}>
+          <div className="role-switch" role="tablist" aria-label="Sign in as">
             {[
               ['STUDENT', 'Student'],
               ['FACULTY', 'Faculty'],
@@ -85,6 +85,8 @@ export function Login({ onLoginSuccess }) {
               <button
                 key={r}
                 type="button"
+                role="tab"
+                aria-selected={role === r}
                 className={`role-btn ${role === r ? 'active' : ''}`}
                 onClick={() => {
                   setRole(r);
@@ -130,24 +132,19 @@ export function Login({ onLoginSuccess }) {
             />
           </div>
 
-          <button className="btn primary" type="submit" disabled={loading} style={{ width: '100%', marginTop: '6px' }}>
+          <button className="btn primary" type="submit" disabled={loading}>
             {loading ? 'Signing in...' : 'Sign in'}
           </button>
 
-          <div style={{ marginTop: '22px', borderTop: '1px solid var(--line)', paddingTop: '16px' }}>
-            <span className="muted small" style={{ display: 'block', marginBottom: '8px', fontWeight: 600 }}>
-              Quick Demo Accounts:
-            </span>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <div className="demo">
+            <span className="demo-title">Quick demo accounts</span>
+            <div className="demo-list">
               {DEMOS.map((d, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  className="btn sm"
-                  style={{ justifyContent: 'space-between', textAlign: 'left', background: '#f8fafc' }}
-                  onClick={() => handleDemoFill(d)}
-                >
-                  <span><b>{d.label}</b> <small className="muted">({d.desc})</small></span>
+                <button key={i} type="button" className="demo-btn" onClick={() => handleDemoFill(d)}>
+                  <span>
+                    <b>{d.label}</b>
+                    <small>{d.desc}</small>
+                  </span>
                   <code>{d.u}</code>
                 </button>
               ))}

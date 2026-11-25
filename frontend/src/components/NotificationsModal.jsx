@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { API } from '../api/endpoints';
 import { Modal } from './Modal';
 import { ago } from './StatusLamp';
+import { Realtime } from '../api/realtime';
 import { useToast } from './Toast';
 
 export function NotificationsModal({ isOpen, onClose, onBadgeChange }) {
@@ -28,6 +29,15 @@ export function NotificationsModal({ isOpen, onClose, onBadgeChange }) {
     if (isOpen) {
       loadNotifications();
     }
+  }, [isOpen]);
+
+  // New alerts appear instantly while the panel is open.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    return Realtime.on('notification_created', (n) => {
+      setNotifications((prev) => (prev.some((x) => x.id === n.id) ? prev : [n, ...prev]));
+      setUnreadCount((c) => c + 1);
+    });
   }, [isOpen]);
 
   const handleMarkAllRead = async () => {
@@ -110,7 +120,7 @@ export function NotificationsModal({ isOpen, onClose, onBadgeChange }) {
         ) : (
           <div className="empty" style={{ padding: '36px 16px' }}>
             <div className="empty-title">No notifications yet</div>
-            <div className="empty-sub">When your turn approaches or status changes, alerts appear here.</div>
+            <div className="empty-sub">New requests, approvals, queue calls and cancellations appear here.</div>
           </div>
         )}
       </div>

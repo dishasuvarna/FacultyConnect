@@ -4,22 +4,51 @@ Real-Time Faculty Availability, Appointment and Queue Management System.
 
 ```
 FacultyConnect/
-├── backend/    Django + DRF + JWT API
-└── frontend/   Plain HTML/CSS/JS app (no build step)
+├── backend/    Django 5 + Channels (ASGI/Daphne) + DRF + SimpleJWT
+├── frontend/   React 18 + Vite SPA (Modern Component Architecture)
+├── run_dev.bat Windows launcher (starts backend + frontend in separate terminals)
+└── run_dev.ps1 PowerShell launcher
 ```
 
-## Run the backend
+## Quick Start
 
+Requirements: **Python 3.10+** and **Node.js 18+**.
+
+### Option A – one command (sets everything up and starts both servers)
+
+| OS | Command |
+|---|---|
+| Windows (CMD) | `run_dev.bat` |
+| Windows (PowerShell) | `.\run_dev.ps1` |
+| macOS / Linux | `./run_dev.sh` |
+
+Then open **http://localhost:3000**.
+
+### Option B – manual steps
+
+**Terminal 1 – backend (Django + Channels/Daphne)**
 ```bash
 cd backend
 python -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
+venv\Scripts\activate            # macOS/Linux: source venv/bin/activate
 pip install -r requirements.txt
 python manage.py migrate
-python manage.py seed_users --demo   # creates all logins from backend/seed_data/*.xlsx
-python manage.py runserver
-python manage.py test             # run the test suite
+python manage.py seed_users --demo # 29 faculty, 65 students, admin, timetables, demo data
+python manage.py runserver 127.0.0.1:8000
+python manage.py test              # optional: run the automated tests
 ```
+
+**Terminal 2 – frontend (React + Vite)**
+```bash
+cd frontend
+npm install
+npm run dev                        # http://localhost:3000 (proxies /api and /ws to :8000)
+npm run build                      # production build into frontend/dist
+```
+
+The Vite dev server proxies `/api` and `/ws` to the backend, so no CORS or URL setup is needed.
+To use a backend hosted elsewhere, create `frontend/.env` with
+`VITE_API_BASE=https://host/api` and `VITE_WS_BASE=wss://host/ws/events/`.
 
 Everything is configured through optional environment variables (see `backend/.env.example`).
 Defaults work out of the box for local development (SQLite, DEBUG on, CORS open).
@@ -30,7 +59,7 @@ With `DJANGO_DEBUG=False` you **must** set `DJANGO_SECRET_KEY`, and should set
 
 | Role | Username / ID | Password | Notes |
 |---|---|---|---|
-| **Faculty** | VTU ID (e.g. `4CBCS0003227`, `4NMIS0015827`) | 12-digit Aadhaar number | 28 CSE faculty seeded from department schedule |
+| **Faculty** | VTU ID (e.g. `4CBCS0003227`, `4NMIS0015827`) | 12-digit Aadhaar number | 29 CSE faculty seeded from department schedule |
 | **Student** | USN (e.g. `4CB24CS001`) | 12-digit Aadhaar number | 65 CSE students seeded (Sem 1–8) |
 | **Admin** | `ADM2026` | `987654321012` | Full administration, directory management, analytics |
 
@@ -176,3 +205,23 @@ Live pages poll every 8 seconds using `?since=` for availability.
 | Student | Faculty board (live door signs, filters, book a visit), My tokens (queue place, edit, cancel, history), Profile |
 | Faculty | My desk (set status and note, live queue with approve / reject / mark done), All requests, Profile |
 | Admin | Overview (lamp wall, longest queues, activity), Faculty directory with queue view, All appointments (decide or delete), Profile |
+
+
+## Intelligent request prioritization (optional AI)
+
+The existing appointment, queue, timetable, availability, authentication, and notification modules remain in place. A separate `request_intelligence` Django app adds `/api/requests/` and the student/faculty request panel.
+
+Run the new migration with `python manage.py migrate`.
+
+Optional environment variables in `backend/.env.example` enable OpenAI-compatible chat extraction, semantic embeddings, and Whisper transcription. Without an API key, submissions are still persisted and receive deterministic fallback scores. AI work for non-emergency requests runs after the initial save/response. Similar-issue grouping is enabled when embeddings are available; it never merges individual student requests. `FacultyExpertise` records are managed in Django admin and contain subjects, courses, keywords, and a workload cap. Faculty can be configured in `EmergencyContact`; `CAMPUS_EMERGENCY_WEBHOOK` is an optional independent responder endpoint.
+
+The student interface provides Kannada/English browser dictation with editable text and always displays the India emergency number 112 for immediate danger. The backend also exposes `/api/requests/transcribe/` for authenticated Whisper uploads. Faculty decisions and priority overrides are audited.
+
+### Important deployment notes
+
+- Configure a real PostgreSQL database for production concurrency; SQLite is suitable for local development only.
+- Configure `OPENAI_API_KEY`, responder contacts, and the campus webhook before relying on optional AI/escalation integrations.
+- The current background AI execution uses a bounded, best-effort worker thread. For production durability across process restarts and multiple replicas, connect this task to a durable queue such as Celery/RQ and a monitored worker.
+- Browser speech recognition availability depends on browser/device support. Typed requests remain available.
+- Emergency phrase detection is a conservative fast-path, not a medical or safety diagnostic. The application is not a substitute for emergency services.
+- Faculty consultation scheduling continues through the existing appointment/free-slot APIs; this addition does not create or book consultations automatically.
