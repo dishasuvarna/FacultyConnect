@@ -185,6 +185,7 @@ class Appointment(models.Model):
     skip_count = models.PositiveSmallIntegerField(default=0)
 
     reason = models.TextField(blank=True, null=True)
+    faculty_response_reason = models.TextField(blank=True, default='')
 
     # =====================================
     # AI PRIORITY AND REQUEST ANALYSIS

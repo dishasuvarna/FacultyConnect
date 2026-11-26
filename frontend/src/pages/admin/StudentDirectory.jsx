@@ -10,6 +10,7 @@ export function StudentDirectory() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [semFilter, setSemFilter] = useState('ALL');
+  const [sectionFilter, setSectionFilter] = useState('ALL');
 
   // Modal states
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -18,6 +19,7 @@ export function StudentDirectory() {
     usn: '',
     aadhaar_number: '',
     sem: 5,
+    section: 'A',
     department: 'Computer Science & Engineering',
   });
   const [addError, setAddError] = useState('');
@@ -29,6 +31,7 @@ export function StudentDirectory() {
     usn: '',
     aadhaar_number: '',
     sem: 5,
+    section: 'A',
     department: '',
   });
   const [editError, setEditError] = useState('');
@@ -58,6 +61,7 @@ export function StudentDirectory() {
       usn: '',
       aadhaar_number: '',
       sem: 5,
+      section: 'A',
       department: 'Computer Science & Engineering',
     });
     setAddError('');
@@ -75,6 +79,7 @@ export function StudentDirectory() {
         usn: addForm.usn.trim().toUpperCase(),
         aadhaar_number: addForm.aadhaar_number.trim(),
         sem: Number(addForm.sem),
+        section: addForm.section,
         department: addForm.department.trim() || 'Computer Science & Engineering',
       });
       toast('Student added successfully.');
@@ -94,6 +99,7 @@ export function StudentDirectory() {
       usn: s.username || s.usn || '',
       aadhaar_number: '',
       sem: s.sem || 5,
+      section: s.section || '',
       department: s.department || 'Computer Science & Engineering',
     });
     setEditError('');
@@ -109,6 +115,7 @@ export function StudentDirectory() {
         name: editForm.name.trim(),
         usn: editForm.usn.trim().toUpperCase(),
         sem: Number(editForm.sem),
+        section: editForm.section,
         department: editForm.department.trim() || 'Computer Science & Engineering',
       };
       if (editForm.aadhaar_number.trim()) {
@@ -145,7 +152,8 @@ export function StudentDirectory() {
         .toLowerCase()
         .includes(q);
     const matchSem = semFilter === 'ALL' || String(s.sem) === semFilter;
-    return matchQ && matchSem;
+    const matchSection = sectionFilter === 'ALL' || (s.section || '') === sectionFilter;
+    return matchQ && matchSem && matchSection;
   });
 
   const sems = ['ALL', '1', '2', '3', '4', '5', '6', '7', '8'];
@@ -187,6 +195,20 @@ export function StudentDirectory() {
           ))}
         </div>
 
+        <div className="filters" role="group" aria-label="Filter by section">
+          {['ALL', 'A', 'B', 'C'].map((section) => (
+            <button
+              key={section}
+              className="pill"
+              aria-pressed={sectionFilter === section}
+              onClick={() => setSectionFilter(section)}
+            >
+              {section === 'ALL' ? 'All Sections' : `Section ${section}`}
+              <b>{section === 'ALL' ? students.length : students.filter((x) => (x.section || '') === section).length}</b>
+            </button>
+          ))}
+        </div>
+
         <button
           className="btn primary"
           onClick={handleOpenAdd}
@@ -207,6 +229,7 @@ export function StudentDirectory() {
                 <th>USN (Login ID)</th>
                 <th>Aadhaar Number (Password)</th>
                 <th>Semester</th>
+                <th>Section</th>
                 <th>Department</th>
                 <th>Actions</th>
               </tr>
@@ -230,6 +253,9 @@ export function StudentDirectory() {
                     </td>
                     <td>
                       <span className="chip ap-approved">Semester {s.sem || '5'}</span>
+                    </td>
+                    <td>
+                      <span className="chip">{s.section ? `Section ${s.section}` : 'Not assigned'}</span>
                     </td>
                     <td>{s.department || 'Computer Science & Engineering'}</td>
                     <td>
@@ -328,6 +354,12 @@ export function StudentDirectory() {
               ))}
             </select>
           </div>
+          <div className="field">
+            <label htmlFor="s-section">Section</label>
+            <select id="s-section" className="input" value={addForm.section} onChange={(e) => setAddForm({ ...addForm, section: e.target.value })}>
+              <option value="">Not assigned</option><option value="A">A</option><option value="B">B</option><option value="C">C</option>
+            </select>
+          </div>
 
           <div className="field">
             <label htmlFor="s-dept">Department</label>
@@ -420,6 +452,12 @@ export function StudentDirectory() {
                   Semester {n}
                 </option>
               ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="se-section">Section</label>
+            <select id="se-section" className="input" value={editForm.section} onChange={(e) => setEditForm({ ...editForm, section: e.target.value })}>
+              <option value="">Not assigned</option><option value="A">A</option><option value="B">B</option><option value="C">C</option>
             </select>
           </div>
 

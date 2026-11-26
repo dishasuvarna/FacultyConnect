@@ -18,6 +18,7 @@ class User(AbstractUser):
     designation = models.CharField(max_length=100, blank=True, null=True)
     vtu_id = models.CharField(max_length=50, blank=True, null=True)
     sem = models.IntegerField(blank=True, null=True)
+    section = models.CharField(max_length=10, blank=True, default='')
     aadhaar_number = models.CharField(max_length=20, blank=True, null=True)
 
     def clean(self):

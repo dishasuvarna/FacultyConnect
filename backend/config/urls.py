@@ -15,6 +15,7 @@ def api_root(request):
             'timetable': '/api/timetable/',
             'notifications': '/api/notifications/',
             'intelligent_requests': '/api/requests/',
+            'academic_assistant': '/api/academic-assistant/',
             'websocket_events': '/ws/events/',
         },
     })
@@ -29,4 +30,5 @@ urlpatterns = [
     path('api/timetable/', include('timetable.urls')),
     path('api/notifications/', include('notifications.urls')),
     path('api/requests/', include('request_intelligence.urls')),
+    path('api/academic-assistant/', include('academic_assistant.urls')),
 ]

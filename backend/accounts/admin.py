@@ -3,7 +3,7 @@ from django.contrib.auth.admin import UserAdmin
 
 from .models import User
 
-_EXTRA = ('FacultyConnect', {'fields': ('role', 'department', 'cabin_number')})
+_EXTRA = ('FacultyConnect', {'fields': ('role', 'department', 'cabin_number', 'sem', 'section')})
 
 
 @admin.register(User)

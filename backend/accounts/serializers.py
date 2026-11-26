@@ -75,9 +75,10 @@ class ProfileSerializer(serializers.ModelSerializer):
             'designation',
             'vtu_id',
             'sem',
+            'section',
             'aadhaar_number',
         )
-        read_only_fields = ('id', 'username', 'role', 'designation', 'vtu_id')
+        read_only_fields = ('id', 'username', 'role', 'designation', 'vtu_id', 'section')
 
     def validate(self, attrs):
         user = self.instance
@@ -196,6 +197,7 @@ class AdminUserSerializer(serializers.ModelSerializer):
             'vtu_id',
             'usn',
             'sem',
+            'section',
             'aadhaar_number',
             'availability_status',
             'date_joined',

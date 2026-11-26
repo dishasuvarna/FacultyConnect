@@ -78,6 +78,68 @@ class CreateTests(AppointmentBase):
         self.assertEqual(r.data['status'], 'PENDING')
         self.assertEqual(r.data['queue_position'], 1)
 
+    def test_ai_priority_reorders_appointment_queue_by_actual_request_context(self):
+        routine = self.book(self.s1, reason='I have a routine doubt about the course.')
+        urgent = self.book(self.s2, reason='My exam is today and I cannot access my hall ticket.')
+        self.assertEqual(routine.status_code, 201, routine.data)
+        self.assertEqual(urgent.status_code, 201, urgent.data)
+        routine.refresh_from_db()
+        urgent.refresh_from_db()
+        self.assertEqual(urgent.priority, 'HIGH')
+        self.assertGreaterEqual(urgent.priority_score, 70)
+        self.assertEqual(urgent.queue_position, 1)
+        self.assertEqual(routine.queue_position, 2)
+
+    def test_emergency_appointment_is_flagged_and_not_waiting_for_llm(self):
+        response = self.book(self.s1, reason='My friend is unconscious and not responding.')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertTrue(response.data['is_emergency'])
+        self.assertEqual(response.data['priority'], 'CRITICAL')
+        self.assertEqual(response.data['priority_score'], 100)
+        self.client.force_authenticate(self.prof)
+        downgrade = self.client.patch(
+            reverse('appointment-detail', args=[response.data['id']]),
+            {'faculty_priority_override': 'LOW', 'faculty_override_reason': 'Test downgrade'},
+            format='json',
+        )
+        self.assertEqual(downgrade.status_code, 400)
+
+    def test_repeated_declined_appointment_is_tracked_for_same_student_and_issue(self):
+        first = self.book(self.s1, reason='The exam portal is blocked and I cannot submit my registration form.')
+        self.assertEqual(first.status_code, 201, first.data)
+        declined = self.patch(self.prof, first.data['id'], {
+            'status': 'REJECTED',
+            'faculty_response_reason': 'I am unavailable during this slot; please book another time.',
+        })
+        self.assertEqual(declined.status_code, 200, declined.data)
+        second = self.book(self.s1, reason='I cannot submit the registration form because the exam portal is blocked.')
+        self.assertEqual(second.status_code, 201, second.data)
+        self.assertGreaterEqual(second.data['ai_analysis']['recurrence_count'], 1)
+        self.assertGreaterEqual(second.data['ai_analysis']['previous_declines'], 1)
+        self.assertGreater(second.data['ai_analysis']['recurrence_bonus'], 0)
+        self.assertGreaterEqual(second.data['priority_score'], 40)
+        self.assertEqual(second.data['priority'], 'MEDIUM')
+
+    def test_faculty_priority_override_reorders_queue_and_requires_reason(self):
+        first = self.book(self.s1, reason='Routine doubt about the course.')
+        second = self.book(self.s2, reason='My exam is today and I cannot access my hall ticket.')
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 201)
+        self.client.force_authenticate(self.prof)
+        no_reason = self.client.patch(
+            reverse('appointment-detail', args=[first.data['id']]),
+            {'faculty_priority_override': 'CRITICAL'}, format='json',
+        )
+        self.assertEqual(no_reason.status_code, 400)
+        adjusted = self.client.patch(
+            reverse('appointment-detail', args=[first.data['id']]),
+            {'faculty_priority_override': 'CRITICAL', 'faculty_override_reason': 'Verified deadline and unresolved academic blocker.'},
+            format='json',
+        )
+        self.assertEqual(adjusted.status_code, 200, adjusted.data)
+        self.assertEqual(adjusted.data['priority'], 'CRITICAL')
+        self.assertEqual(Appointment.objects.get(pk=first.data['id']).queue_position, 1)
+
 
 class VisibilityAndPermissionTests(AppointmentBase):
     def setUp(self):
@@ -127,7 +189,7 @@ class ApprovalFlowTests(AppointmentBase):
         self.assertEqual(self.pos(self.a1), 1)
 
     def test_rejecting_moves_everyone_up(self):
-        r = self.patch(self.prof, self.a1, {'status': 'REJECTED'})
+        r = self.patch(self.prof, self.a1, {'status': 'REJECTED', 'faculty_response_reason': 'Unable to meet at the requested time; please choose another available slot.'})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data['queue_position'], 0)
         self.assertEqual(self.pos(self.a2), 1)
@@ -142,7 +204,7 @@ class ApprovalFlowTests(AppointmentBase):
 
     def test_invalid_transitions_rejected(self):
         self.assertEqual(self.patch(self.prof, self.a1, {'status': 'COMPLETED'}).status_code, 400)
-        self.patch(self.prof, self.a1, {'status': 'REJECTED'})
+        self.patch(self.prof, self.a1, {'status': 'REJECTED', 'faculty_response_reason': 'Unable to meet at the requested time; please choose another available slot.'})
         self.assertEqual(self.patch(self.prof, self.a1, {'status': 'APPROVED'}).status_code, 400)
 
     def test_unknown_status_rejected(self):
@@ -173,7 +235,7 @@ class ApprovalFlowTests(AppointmentBase):
         self.assertEqual(self.pos(self.a3), 2)
 
     def test_student_cannot_delete_finished_appointment(self):
-        self.patch(self.prof, self.a1, {'status': 'REJECTED'})
+        self.patch(self.prof, self.a1, {'status': 'REJECTED', 'faculty_response_reason': 'Unable to meet at the requested time; please choose another available slot.'})
         self.client.force_authenticate(self.s1)
         r = self.client.delete(reverse('appointment-detail', args=[self.a1]))
         self.assertEqual(r.status_code, 403)

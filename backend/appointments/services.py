@@ -12,9 +12,12 @@ APPROACH_THRESHOLD = 2
 
 
 def queue_sort_key(appointment):
-    """Being served first, then students who were never skipped, then first come first served."""
+    """Serving first, then evidence-based priority, skip fairness, and FIFO tie-break."""
+    override_rank = {"LOW": 20, "MEDIUM": 55, "HIGH": 80, "CRITICAL": 95}
+    effective_score = override_rank.get(appointment.faculty_priority_override, appointment.priority_score or 0)
     return (
         appointment.status != Appointment.Status.SERVING,
+        -int(effective_score),
         appointment.skip_count,
         appointment.created_at,
         appointment.id,
@@ -25,8 +28,8 @@ def queue_sort_key(appointment):
 def recompute_queue(faculty):
     """Renumber a faculty member's queue.
 
-    Active (PENDING/APPROVED/SERVING) appointments get positions 1..n: the student being
-    served is always 1, then first-come first-served, with skipped students behind.
+    Active appointments get positions 1..n: the serving student is first, followed by
+    faculty-adjusted / AI priority, skip fairness, and FIFO tie-breaking.
     Finished ones (REJECTED/COMPLETED/CANCELLED/NO_SHOW) get position 0.
     Call this after any create, status change or deletion.
     """
@@ -61,7 +64,7 @@ def recompute_queue(faculty):
     )
 
     # Broadcast real-time queue length and student queue positions with AI wait predictions
-    positions = {}
+    positions = []
     for appt in active:
         info = {
             'appointment_id': appt.id,
@@ -74,7 +77,7 @@ def recompute_queue(faculty):
             info['estimated_wait_text'] = pred['display_text']
         except Exception:
             pass
-        positions[appt.student_id] = info
+        positions.append((appt.student_id, info))
     broadcast_queue_updated(faculty.id, len(active), positions)
 
     # "Your turn is approaching": only when someone moves up into the front of the queue.

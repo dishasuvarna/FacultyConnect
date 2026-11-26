@@ -46,6 +46,8 @@ export const API = {
   intelligentRequests: () => request('/requests/'),
   createIntelligentRequest: (d, key) => request('/requests/', { method: 'POST', body: d, headers: { 'Idempotency-Key': key } }),
   updateIntelligentRequest: (id, d) => request(`/requests/${id}/`, { method: 'PATCH', body: d }),
+  academicAssistant: () => request('/academic-assistant/'),
+  generateAcademicArtifact: (formData) => request('/academic-assistant/', { method: 'POST', body: formData }),
 
   // Admin User Directory
   users: (p) => request(`/accounts/users/${qs(p)}`),
@@ -60,6 +62,14 @@ export const API = {
   updateMyTimetable: (id, d) => request(`/timetable/me/${id}/`, { method: 'PATCH', body: d }),
   deleteMyTimetable: (id) => request(`/timetable/me/${id}/`, { method: 'DELETE' }),
   facultyFreeSlots: (facultyId, p) => request(`/timetable/faculty/${facultyId}/free-slots/${qs(p)}`),
+  substitutions: () => request('/timetable/substitutions/'),
+  suggestSubstitutes: (p) => request(`/timetable/substitutions/suggestions/${qs(p)}`),
+  createSubstitution: (d) => request('/timetable/substitutions/', { method: 'POST', body: d }),
+  updateSubstitution: (id, d) => request(`/timetable/substitutions/${id}/`, { method: 'PATCH', body: d }),
+  periodSwaps: () => request('/timetable/period-swaps/'),
+  suggestPeriodSwaps: (p) => request(`/timetable/period-swaps/suggestions/${qs(p)}`),
+  createPeriodSwap: (d) => request('/timetable/period-swaps/', { method: 'POST', body: d }),
+  updatePeriodSwap: (id, d) => request(`/timetable/period-swaps/${id}/`, { method: 'PATCH', body: d }),
 
   // Notifications
   notifications: (p) => request(`/notifications/${qs(p)}`),

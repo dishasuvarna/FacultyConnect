@@ -95,3 +95,82 @@ class TimetableEntry(models.Model):
                 self.faculty_id, self.weekday, self.start_time, self.end_time, self.pk
             ).exists():
                 raise ValidationError('This entry overlaps another entry in the timetable.')
+
+
+
+class FacultySubstitution(models.Model):
+    """Date-specific, faculty-approved replacement for a timetable block or full day."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Awaiting substitute response"
+        ACCEPTED = "ACCEPTED", "Accepted"
+        DECLINED = "DECLINED", "Declined"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    date = models.DateField()
+    original_faculty = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="substitutions_requested",
+    )
+    substitute_faculty = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="substitutions_assigned",
+    )
+    timetable_entry = models.ForeignKey(
+        TimetableEntry, on_delete=models.CASCADE, null=True, blank=True,
+        related_name="substitution_records",
+    )
+    reason = models.TextField(blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["date", "created_at"]
+        indexes = [
+            models.Index(fields=["date", "original_faculty", "status"], name="timetable_date_orig_status_idx"),
+            models.Index(fields=["date", "substitute_faculty", "status"], name="timetable_date_sub_status_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.original_faculty_id} → {self.substitute_faculty_id} on {self.date}"
+
+
+class FacultyPeriodSwap(models.Model):
+    """A date-specific two-way period exchange, activated only after peer approval."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Awaiting peer approval"
+        ACCEPTED = "ACCEPTED", "Accepted"
+        DECLINED = "DECLINED", "Declined"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    date = models.DateField()
+    requester = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="period_swaps_requested",
+    )
+    peer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="period_swaps_received",
+    )
+    requester_entry = models.ForeignKey(
+        TimetableEntry, on_delete=models.CASCADE, related_name="swaps_as_requester",
+    )
+    peer_entry = models.ForeignKey(
+        TimetableEntry, on_delete=models.CASCADE, related_name="swaps_as_peer",
+    )
+    reason = models.TextField(blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["date", "created_at"]
+        indexes = [
+            models.Index(fields=["date", "requester", "status"], name="period_swap_req_status_idx"),
+            models.Index(fields=["date", "peer", "status"], name="period_swap_peer_status_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.requester_id} ↔ {self.peer_id} on {self.date}"

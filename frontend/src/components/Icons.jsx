@@ -105,6 +105,13 @@ export const ICONS = {
       <circle cx="12" cy="10" r="3" />
     </>
   ),
+  book: (
+    <>
+      <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22Z" />
+      <path d="M4 5.5v14A2.5 2.5 0 0 1 6.5 17H20" />
+      <path d="M8 7h8M8 10h8" />
+    </>
+  ),
   calendar: (
     <>
       <rect width="18" height="18" x="3" y="4" rx="2" />

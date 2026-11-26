@@ -87,7 +87,8 @@ export async function refreshToken() {
 }
 
 export async function request(path, { method = 'GET', body, auth = true, retry = true, headers: extraHeaders = {} } = {}) {
-  const headers = { 'Content-Type': 'application/json', ...extraHeaders };
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+  const headers = { ...(isFormData ? {} : { 'Content-Type': 'application/json' }), ...extraHeaders };
   if (auth && Auth.access) headers.Authorization = `Bearer ${Auth.access}`;
 
   let res;
@@ -95,7 +96,7 @@ export async function request(path, { method = 'GET', body, auth = true, retry =
     res = await fetch(FC_CONFIG.API_BASE + path, {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? (isFormData ? body : JSON.stringify(body)) : undefined,
     });
   } catch {
     throw new ApiError(

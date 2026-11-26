@@ -19,6 +19,7 @@ const NOTE_PRESETS = [
 export function Desk({ user }) {
   const [me, setMe] = useState(null);
   const [appts, setAppts] = useState([]);
+  const [aiRequests, setAiRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState('');
   const [savingNote, setSavingNote] = useState(false);
@@ -29,12 +30,14 @@ export function Desk({ user }) {
   const [checkInError, setCheckInError] = useState('');
   const toast = useToast();
 
-  const loadData = async () => {
+  const loadData = async (syncNote = false) => {
     try {
       const [myAvail, myAppts] = await Promise.all([API.myAvailability(), API.appointments()]);
+      const assignedRequests = await API.intelligentRequests().catch(() => []);
       setMe(myAvail);
-      setNote(myAvail.message || '');
+      if (syncNote) setNote(myAvail.message || '');
       setAppts(myAppts || []);
+      setAiRequests(assignedRequests || []);
     } catch (err) {
       toast(err.message, 'err');
     } finally {
@@ -43,42 +46,40 @@ export function Desk({ user }) {
   };
 
   useEffect(() => {
-    loadData();
+    loadData(true);
 
     const unsubApptCreated = Realtime.on('appointment_created', (a) => {
-      if (a.faculty === user.id) {
-        setAppts((prev) => [a, ...prev.filter((x) => x.id !== a.id)]);
-      }
+      if (Number(a.faculty) === Number(user.id)) loadData();
     });
 
     const unsubApptUpdated = Realtime.on('appointment_updated', (a) => {
-      if (a.faculty === user.id) {
-        setAppts((prev) => prev.map((x) => (x.id === a.id ? a : x)));
-      }
+      if (Number(a.faculty) === Number(user.id)) loadData();
     });
 
     const unsubApptDeleted = Realtime.on('appointment_deleted', (info) => {
-      if (info.faculty === user.id) {
-        setAppts((prev) => prev.filter((x) => x.id !== info.id));
-      }
+      if (Number(info.faculty) === Number(user.id)) loadData();
     });
 
     const unsubQueue = Realtime.on('queue_updated', async (info) => {
-      if (info.faculty_id === user.id) {
-        try {
-          const fresh = await API.appointments();
-          setAppts(fresh || []);
-        } catch {}
-      }
+      if (Number(info.faculty_id) === Number(user.id)) loadData();
     });
+    const unsubRequestCreated = Realtime.on('intelligent_request_created', loadData);
+    const unsubRequestUpdated = Realtime.on('intelligent_request_updated', loadData);
 
+    const poll = window.setInterval(loadData, 10000);
+    const onFocus = () => { if (document.visibilityState === 'visible') loadData(); };
+    document.addEventListener('visibilitychange', onFocus);
     return () => {
+      window.clearInterval(poll);
+      document.removeEventListener('visibilitychange', onFocus);
       unsubApptCreated();
       unsubApptUpdated();
       unsubApptDeleted();
       unsubQueue();
+      unsubRequestCreated();
+      unsubRequestUpdated();
     };
-  }, []);
+  }, [user?.id]);
 
   const handleSetStatus = async (status) => {
     try {
@@ -122,7 +123,13 @@ export function Desk({ user }) {
       if (to === 'SKIP') {
         await API.skipAppointment(id);
       } else {
-        await API.updateAppointment(id, { status: to });
+        const payload = { status: to };
+        if (to === 'REJECTED') {
+          const reason = window.prompt('Why are you declining this request? This helps the student understand the next step and preserves an accurate request history.');
+          if (!reason?.trim()) return;
+          payload.faculty_response_reason = reason.trim();
+        }
+        await API.updateAppointment(id, payload);
       }
       const verb = {
         APPROVED: 'Approved',
@@ -136,6 +143,26 @@ export function Desk({ user }) {
     } catch (err) {
       toast(err.message, 'err');
     }
+  };
+
+  const handlePriorityOverride = async (appointment) => {
+    const raw = window.prompt('Set priority: LOW, MEDIUM, HIGH, CRITICAL, or CLEAR to remove the override.', appointment.faculty_priority_override || appointment.priority || 'MEDIUM');
+    if (!raw) return;
+    const selected = raw.trim().toUpperCase();
+    if (!['LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'CLEAR'].includes(selected)) {
+      toast('Choose LOW, MEDIUM, HIGH, CRITICAL or CLEAR.', 'err');
+      return;
+    }
+    const reason = window.prompt('Why are you adjusting this priority? This reason is recorded for transparency.');
+    if (!reason?.trim()) return;
+    try {
+      await API.updateAppointment(appointment.id, {
+        faculty_priority_override: selected === 'CLEAR' ? '' : selected,
+        faculty_override_reason: reason.trim(),
+      });
+      toast('Priority adjustment saved. Queue positions are being updated.');
+      await loadData();
+    } catch (err) { toast(err.message, 'err'); }
   };
 
   const handleTokenCheckIn = async (e) => {
@@ -157,8 +184,14 @@ export function Desk({ user }) {
 
   const active = appts
     .filter(isActive)
-    .sort((a, b) => a.queue_position - b.queue_position);
+    .sort((a, b) => {
+      if (a.status === 'SERVING' && b.status !== 'SERVING') return -1;
+      if (b.status === 'SERVING' && a.status !== 'SERVING') return 1;
+      return (Number(a.queue_position) || 999999) - (Number(b.queue_position) || 999999);
+    });
   const pendingCount = active.filter((a) => a.status === 'PENDING').length;
+  const checkedInWaitingCount = active.filter((a) => a.status === 'APPROVED' && Boolean(a.checked_in_at)).length;
+  const aiRequestsAwaitingAction = aiRequests.filter((r) => !['RESOLVED', 'DECLINED'].includes(r.status)).length;
   const doneCount = appts.filter((a) => a.status === 'COMPLETED').length;
 
   const previewPlate = me
@@ -184,14 +217,18 @@ export function Desk({ user }) {
         <div className="skeleton" style={{ height: '320px' }} />
       ) : (
         <>
-          <div className="stats" style={{ marginBottom: '20px' }}>
+          <div className="stats" aria-live="polite" aria-atomic="true" style={{ marginBottom: '20px' }}>
             <div className="stat accent">
               <div className="n">{active.length}</div>
-              <div className="l">In your queue</div>
+              <div className="l">Active queue requests</div>
             </div>
             <div className="stat">
               <div className="n">{pendingCount}</div>
               <div className="l">Waiting for your reply</div>
+            </div>
+            <div className="stat">
+              <div className="n">{checkedInWaitingCount}</div>
+              <div className="l">Checked in & waiting</div>
             </div>
             <div className="stat">
               <div className="n">{active.length - pendingCount}</div>
@@ -200,6 +237,10 @@ export function Desk({ user }) {
             <div className="stat">
               <div className="n">{doneCount}</div>
               <div className="l">Visits completed</div>
+            </div>
+            <div className="stat">
+              <div className="n">{aiRequestsAwaitingAction}</div>
+              <div className="l">AI requests awaiting action</div>
             </div>
           </div>
 
@@ -294,7 +335,7 @@ export function Desk({ user }) {
                 </button>
               </div>
 
-              <ol className="queue-list">
+              <ol className="queue-list" aria-live="polite" aria-relevant="additions removals text">
                 {active.length ? (
                   active.map((a, i) => {
                     const who = a.student_name || a.student_username;
@@ -318,7 +359,16 @@ export function Desk({ user }) {
                           )}
                           <span style={{ display: 'block', marginTop: '4px' }}>
                             <ApptChip status={a.status} />
+                            <span className="pill" style={{ marginLeft: 6, fontSize: 11 }}>
+                              {a.priority || 'MEDIUM'} · {a.faculty_priority_override ? 'Faculty override' : `AI score ${a.priority_score ?? 40}/100`}
+                            </span>
                           </span>
+                          {a.faculty_priority_override && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>AI recommendation: {a.recommended_priority} · Override reason: {a.faculty_override_reason}</small>}
+                          {a.ai_analysis?.explanation && <small style={{display:'block',marginTop:5,color:'var(--muted)'}}>Assessment ({a.ai_source === 'LLM' ? 'language model' : a.ai_source === 'EMERGENCY' ? 'emergency fast path' : 'local fallback'}): {a.ai_analysis.explanation}</small>}
+                          {a.ai_analysis?.evidence?.length > 0 && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>Evidence: {a.ai_analysis.evidence.join(' · ')}</small>}
+                          {(a.ai_analysis?.recurrence_count || 0) > 0 && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>Earlier similar requests: {a.ai_analysis.recurrence_count} · Declined before: {a.ai_analysis.previous_declines || 0}</small>}
+                          {a.ai_analysis?.previous_decline_reasons?.length > 0 && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>Previous decline reasons: {a.ai_analysis.previous_decline_reasons.join(' · ')}</small>}
+                          {a.is_emergency && <div role="alert" style={{marginTop:6,color:'#b42318',fontWeight:700}}>Potential emergency: direct the student to call 112. Do not treat a faculty appointment as emergency response.</div>}
                         </div>
                         <div className="q-acts">
                           {a.status === 'PENDING' && (
@@ -389,6 +439,7 @@ export function Desk({ user }) {
                               </button>
                             </>
                           )}
+                          {a.status !== 'SERVING' && <button type="button" className="btn sm" onClick={() => handlePriorityOverride(a)}>Adjust priority</button>}
                         </div>
                       </li>
                     );

@@ -98,7 +98,7 @@ class BookingRuleTests(SlotBase):
     def test_rejected_appointment_frees_the_slot(self):
         appt = self.book(self.s1, 11, 0).data['id']
         self.client.force_authenticate(self.prof)
-        self.client.patch(reverse('appointment-detail', args=[appt]), {'status': 'REJECTED'}, format='json')
+        self.client.patch(reverse('appointment-detail', args=[appt]), {'status': 'REJECTED', 'faculty_response_reason': 'Unable to meet at the requested time; please choose another available slot.'}, format='json')
         self.assertEqual(self.book(self.s2, 11, 0).status_code, 201)
 
     def test_declared_consultation_hours_restrict_bookings(self):

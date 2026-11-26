@@ -7,6 +7,7 @@ the queue can never end up with two students being served.
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Case, When, Value, IntegerField, F
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
@@ -73,7 +74,14 @@ def call_next(faculty, now=None):
     waiting = (
         Appointment.objects.select_for_update(of=('self',))
         .filter(faculty=faculty, status=Status.APPROVED, checked_in_at__isnull=False)
-        .order_by('skip_count', 'created_at', 'id')
+        .annotate(effective_priority=Case(
+            When(faculty_priority_override='CRITICAL', then=Value(95)),
+            When(faculty_priority_override='HIGH', then=Value(80)),
+            When(faculty_priority_override='MEDIUM', then=Value(55)),
+            When(faculty_priority_override='LOW', then=Value(20)),
+            default=F('priority_score'), output_field=IntegerField(),
+        ))
+        .order_by('-effective_priority', 'skip_count', 'created_at', 'id')
         .first()
     )
     if waiting is None:

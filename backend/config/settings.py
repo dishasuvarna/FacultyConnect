@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     'timetable',
     'notifications',
     'request_intelligence',
+    'academic_assistant',
 ]
 
 MIDDLEWARE = [

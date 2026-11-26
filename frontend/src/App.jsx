@@ -17,6 +17,7 @@ import { Tickets } from './pages/student/Tickets';
 import { Desk } from './pages/faculty/Desk';
 import { History } from './pages/faculty/History';
 import { Timetable } from './pages/faculty/Timetable';
+import { AcademicAssistant } from './pages/faculty/AcademicAssistant';
 
 // Admin pages
 import { Analytics } from './pages/admin/Analytics';
@@ -150,6 +151,8 @@ export function App() {
           return <Timetable user={user} />;
         case 'history':
           return <History user={user} />;
+        case 'academic-assistant':
+          return <AcademicAssistant user={user} />;
         default:
           return <Desk user={user} />;
       }

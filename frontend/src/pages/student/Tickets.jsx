@@ -12,6 +12,7 @@ import { useToast } from '../../components/Toast';
 export function Tickets({ user, onNavigate }) {
   const [tab, setTab] = useState('active');
   const [appts, setAppts] = useState([]);
+  const [requests, setRequests] = useState([]);
   const [avail, setAvail] = useState(new Map());
   const [queues, setQueues] = useState(new Map());
   const [loading, setLoading] = useState(true);
@@ -27,7 +28,9 @@ export function Tickets({ user, onNavigate }) {
   const loadData = async () => {
     try {
       const [a, av] = await Promise.all([API.appointments(), API.availability()]);
+      const intelligent = await API.intelligentRequests().catch(() => []);
       setAppts(a || []);
+      setRequests(intelligent || []);
       const avMap = new Map((av || []).map((f) => [f.faculty, f]));
       setAvail(avMap);
 
@@ -44,6 +47,17 @@ export function Tickets({ user, onNavigate }) {
   useEffect(() => {
     loadData();
 
+    const unsubCreated = Realtime.on('appointment_created', (a) => {
+      if (Number(a.student) === Number(user.id)) {
+        setAppts((prev) => [...prev.filter((x) => x.id !== a.id), a]);
+        loadData();
+      }
+    });
+
+    const refreshRequests = () => API.intelligentRequests().then((rows) => setRequests(rows || [])).catch(() => {});
+    const unsubRequestCreated = Realtime.on('intelligent_request_created', refreshRequests);
+    const unsubRequestUpdated = Realtime.on('intelligent_request_updated', refreshRequests);
+
     const unsubPos = Realtime.on('my_queue_position_updated', (posData) => {
       setAppts((prev) =>
         prev.map((x) =>
@@ -57,26 +71,45 @@ export function Tickets({ user, onNavigate }) {
             : x
         )
       );
+      if (posData.faculty_id != null) {
+        setQueues((prev) => {
+          const next = new Map(prev);
+          next.set(posData.faculty_id, {
+            ...(next.get(posData.faculty_id) || {}),
+            faculty_id: posData.faculty_id,
+            queue_length: posData.queue_length,
+          });
+          return next;
+        });
+      }
     });
 
     const unsubUpd = Realtime.on('appointment_updated', (a) => {
-      if (a.student === user.id) {
-        setAppts((prev) => prev.map((x) => (x.id === a.id ? a : x)));
+      if (Number(a.student) === Number(user.id)) {
+        setAppts((prev) => [...prev.filter((x) => x.id !== a.id), a]);
       }
     });
 
     const unsubDel = Realtime.on('appointment_deleted', (info) => {
-      if (info.student === user.id) {
+      if (Number(info.student) === Number(user.id)) {
         setAppts((prev) => prev.filter((x) => x.id !== info.id));
       }
     });
 
+    const poll = window.setInterval(loadData, 12000);
+    const onFocus = () => { if (document.visibilityState === 'visible') loadData(); };
+    document.addEventListener('visibilitychange', onFocus);
     return () => {
+      window.clearInterval(poll);
+      document.removeEventListener('visibilitychange', onFocus);
+      unsubCreated();
+      unsubRequestCreated();
+      unsubRequestUpdated();
       unsubPos();
       unsubUpd();
       unsubDel();
     };
-  }, []);
+  }, [user?.id]);
 
   const handleCheckIn = async (id) => {
     try {
@@ -126,7 +159,13 @@ export function Tickets({ user, onNavigate }) {
 
   const activeAppts = appts
     .filter(isActive)
-    .sort((a, b) => new Date(a.requested_time) - new Date(b.requested_time));
+    .sort((a, b) => {
+      if (a.status === 'SERVING' && b.status !== 'SERVING') return -1;
+      if (b.status === 'SERVING' && a.status !== 'SERVING') return 1;
+      const ap = Number(a.queue_position || 999999);
+      const bp = Number(b.queue_position || 999999);
+      return ap - bp || new Date(a.created_at || a.requested_time) - new Date(b.created_at || b.requested_time);
+    });
   const historyAppts = appts
     .filter((a) => !isActive(a))
     .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
@@ -269,7 +308,17 @@ export function Tickets({ user, onNavigate }) {
                       </div>
                     )}
 
+                    <div style={{display:'flex',gap:7,alignItems:'center',flexWrap:'wrap',marginTop:7}}>
+                      <span className="pill" style={{fontSize:11}}>Priority: {a.priority || 'MEDIUM'} · {a.faculty_priority_override ? 'Faculty override' : `AI score ${a.priority_score ?? 40}/100`}</span>
+                      {a.ai_analysis?.recurrence_count > 0 && <span className="pill" style={{fontSize:11}}>Repeated issue · {a.ai_analysis.recurrence_count} earlier</span>}
+                    </div>
+                    {a.faculty_priority_override && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>AI recommended {a.recommended_priority}; faculty adjusted it. Reason: {a.faculty_override_reason}</small>}
+                    {a.ai_analysis?.explanation && <small style={{display:'block',marginTop:5,color:'var(--muted)'}}>Why this priority? ({a.ai_source === 'LLM' ? 'language model' : a.ai_source === 'EMERGENCY' ? 'emergency fast path' : 'local fallback'}) {a.ai_analysis.explanation}</small>}
+                    {a.ai_analysis?.evidence?.length > 0 && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>Evidence considered: {a.ai_analysis.evidence.join(' · ')}</small>}
+                    {a.is_emergency && <div role="alert" style={{marginTop:8,padding:8,border:'1px solid #b42318',borderRadius:7,color:'#b42318'}}>Potential emergency detected. Call India emergency services at <a href="tel:112">112</a> now; do not wait for this appointment.</div>}
                     {a.reason && <div className="ticket-reason">{a.reason}</div>}
+                    {a.faculty_response_reason && <div className="ticket-reason"><b>Faculty response:</b> {a.faculty_response_reason}</div>}
+                    {a.ai_analysis?.previous_decline_reasons?.length > 0 && <small style={{display:'block',marginTop:4,color:'var(--muted)'}}>Earlier decline reasons on similar requests: {a.ai_analysis.previous_decline_reasons.join(' · ')}</small>}
 
                     <div className="ticket-actions">
                       <button type="button" className="btn sm" onClick={() => setSelectedQR(a)}>
@@ -333,6 +382,34 @@ export function Tickets({ user, onNavigate }) {
           </div>
         </div>
       )}
+
+      <section className="panel" style={{ marginTop: 22 }}>
+        <h2>My submitted requests</h2>
+        <p className="lead">Academic and campus requests submitted through the AI request form also appear here, alongside your appointment tokens. Updates refresh automatically.</p>
+        {requests.length === 0 ? (
+          <div className="empty">
+            <div className="empty-title">No additional requests yet</div>
+            <div className="empty-sub">Requests you submit from the faculty board will appear here.</div>
+          </div>
+        ) : requests.map((r) => (
+          <article key={r.id} className="panel" style={{ margin: '10px 0', background: 'var(--surface, #fff)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <b>Request #{r.id} · {(r.kind || 'ACADEMIC').replaceAll('_', ' ')}</b>
+              <span className="pill">{r.priority || 'MEDIUM'} · {r.score ?? 0}/100</span>
+            </div>
+            <p style={{ whiteSpace: 'pre-wrap', margin: '8px 0' }}>{r.original_message}</p>
+            <div className="ticket-meta">
+              <span>Faculty: <b>{r.faculty_name || 'Awaiting assignment'}</b></span>
+              <span>Status: <b>{(r.status || 'NEW').replaceAll('_', ' ')}</b></span>
+              {r.deadline && <span>Deadline: <b>{new Date(r.deadline).toLocaleString()}</b></span>}
+            </div>
+            {r.ai_summary && <small style={{ display: 'block', marginTop: 6, color: 'var(--muted)' }}>AI summary: {r.ai_summary}</small>}
+            {r.reasoning && <small style={{ display: 'block', marginTop: 4, color: 'var(--muted)' }}>Assessment: {r.reasoning}</small>}
+            {r.response_reason && <small style={{ display: 'block', marginTop: 4, color: 'var(--muted)' }}>Faculty response: {r.response_reason}</small>}
+            {r.kind === 'SAFETY' && <div role="alert" style={{ marginTop: 8, color: '#b42318', fontWeight: 700 }}>Potential emergency: call 112 immediately. Do not wait for an in-app response.</div>}
+          </article>
+        ))}
+      </section>
 
       {/* QR Pass Modal */}
       <QRPassModal

@@ -74,8 +74,9 @@ def broadcast_appointment_deleted(appointment_id, faculty_id, student_id):
 
 def broadcast_queue_updated(faculty_id, queue_length, positions=None):
     """
-    Broadcast updated queue length and individual student positions.
-    positions is an optional mapping: {student_id: {'appointment_id': appt_id, 'queue_position': pos}}
+    Broadcast the live queue count and each appointment's position.
+    `positions` accepts a list of (student_id, info) pairs so one student with
+    multiple appointments never has one position overwrite another.
     """
     queue_data = {
         'faculty_id': faculty_id,
@@ -86,15 +87,17 @@ def broadcast_queue_updated(faculty_id, queue_length, positions=None):
     send_group_event('role_admin', 'queue_updated', queue_data)
 
     if positions:
-        for student_id, info in positions.items():
+        entries = positions.items() if isinstance(positions, dict) else positions
+        for student_id, info in entries:
             pos_data = {
                 'faculty_id': faculty_id,
                 'appointment_id': info.get('appointment_id'),
                 'queue_position': info.get('queue_position'),
                 'queue_length': queue_length,
+                'estimated_wait_minutes': info.get('estimated_wait_minutes'),
+                'estimated_wait_text': info.get('estimated_wait_text'),
             }
             send_group_event(f'user_{student_id}', 'my_queue_position_updated', pos_data)
-
 
 
 def broadcast_turn_event(student_id, event_name, payload):
@@ -114,3 +117,17 @@ def broadcast_notification(notification):
         'created_at': notification.created_at.isoformat() if notification.created_at else None,
     }
     send_group_event(f'user_{notification.recipient_id}', 'notification_created', payload)
+
+
+def broadcast_timetable_updated(faculty_ids, on_date, change_type="SCHEDULE_UPDATED"):
+    """Notify connected clients that a date-effective or recurring timetable changed."""
+    payload = {
+        "faculty_ids": sorted({int(x) for x in faculty_ids if x is not None}),
+        "date": on_date.isoformat() if hasattr(on_date, "isoformat") else str(on_date),
+        "change_type": change_type,
+    }
+    send_group_event("broadcast_timetable", "timetable_updated", payload)
+    for faculty_id in payload["faculty_ids"]:
+        send_group_event(f"user_{faculty_id}", "timetable_updated", payload)
+        send_group_event(f"faculty_{faculty_id}", "timetable_updated", payload)
+    send_group_event("role_admin", "timetable_updated", payload)

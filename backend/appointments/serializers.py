@@ -38,6 +38,8 @@ class AppointmentSerializer(serializers.ModelSerializer):
     faculty_cabin = serializers.CharField(source='faculty.cabin_number', read_only=True)
     estimated_wait_minutes = serializers.SerializerMethodField()
     estimated_wait_text = serializers.SerializerMethodField()
+    priority = serializers.SerializerMethodField()
+    recommended_priority = serializers.CharField(source='priority', read_only=True)
 
     class Meta:
         model = Appointment
@@ -67,14 +69,28 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'finished_at',
             'skip_count',
             'reason',
+            'faculty_response_reason',
+            'priority',
+            'recommended_priority',
+            'priority_score',
+            'faculty_priority_override',
+            'faculty_override_reason',
+            'ai_analysis',
+            'ai_source',
+            'is_emergency',
             'created_at',
             'updated_at',
         ]
         read_only_fields = [
             'student', 'status', 'queue_position', 'token', 'checked_in_at',
             'started_at', 'finished_at', 'skip_count', 'created_at', 'updated_at',
-            'estimated_wait_minutes', 'estimated_wait_text',
+            'estimated_wait_minutes', 'estimated_wait_text', 'priority', 'recommended_priority',
+            'priority_score', 'faculty_priority_override', 'faculty_override_reason', 'faculty_response_reason',
+            'ai_analysis', 'ai_source', 'is_emergency',
         ]
+
+    def get_priority(self, obj):
+        return obj.faculty_priority_override or obj.priority
 
     def get_estimated_wait_minutes(self, obj):
         if obj.status in Appointment.ACTIVE_STATUSES and obj.queue_position > 0:
@@ -173,17 +189,45 @@ class AppointmentStudentUpdateSerializer(_StrictUpdateMixin, serializers.ModelSe
 
 
 class AppointmentStatusUpdateSerializer(_StrictUpdateMixin, serializers.ModelSerializer):
-    """Faculty (for their own appointments) and admins change the status."""
+    """Faculty can update status or apply a reasoned priority override."""
+
+    faculty_priority_override = serializers.ChoiceField(
+        choices=[("", "Clear override"), ("LOW", "Low"), ("MEDIUM", "Medium"),
+                 ("HIGH", "High"), ("CRITICAL", "Critical")],
+        required=False, allow_blank=True,
+    )
+    faculty_override_reason = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    faculty_response_reason = serializers.CharField(required=False, allow_blank=True, max_length=1000)
 
     class Meta:
         model = Appointment
-        fields = ['status']
-        extra_kwargs = {'status': {'required': True}}
+        fields = ['status', 'faculty_priority_override', 'faculty_override_reason', 'faculty_response_reason']
+        extra_kwargs = {'status': {'required': False}}
 
     def update(self, instance, validated_data):
         if validated_data.get('status') in ('COMPLETED', 'NO_SHOW'):
             instance.finished_at = timezone.now()
         return super().update(instance, validated_data)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if not attrs:
+            raise serializers.ValidationError('Provide a status change or priority adjustment.')
+        if 'faculty_priority_override' in attrs:
+            reason = str(attrs.get('faculty_override_reason', '')).strip()
+            if not reason:
+                raise serializers.ValidationError({'faculty_override_reason': 'A reason is required for every priority override.'})
+            if self.instance.status not in Appointment.ACTIVE_STATUSES:
+                raise serializers.ValidationError({'faculty_priority_override': 'Only active appointments can be reprioritized.'})
+            if self.instance.is_emergency and attrs.get('faculty_priority_override') not in ('', 'CRITICAL'):
+                raise serializers.ValidationError({'faculty_priority_override': 'A potential emergency cannot be downgraded by a manual override.'})
+        elif 'faculty_override_reason' in attrs:
+            raise serializers.ValidationError({'faculty_override_reason': 'Provide a priority adjustment with its reason.'})
+        if attrs.get('status') == Appointment.Status.REJECTED and not str(attrs.get('faculty_response_reason', '')).strip():
+            raise serializers.ValidationError({'faculty_response_reason': 'Explain why the request is being declined so the student knows what to do next.'})
+        if 'faculty_response_reason' in attrs and attrs.get('status') != Appointment.Status.REJECTED:
+            raise serializers.ValidationError({'faculty_response_reason': 'A response reason can only be set when declining an appointment.'})
+        return attrs
 
     def validate_status(self, value):
         allowed = TRANSITIONS.get(self.instance.status, set())

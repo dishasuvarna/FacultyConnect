@@ -1,4 +1,6 @@
 from datetime import date
+import os
+import threading
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -75,11 +77,17 @@ class AppointmentListCreateView(generics.ListCreateAPIView):
             serializer.validated_data.get('duration_minutes', Appointment.DEFAULT_DURATION_MINUTES),
         )
         appointment = serializer.save(student=self.request.user)
+        from .ai_triage import analyze_appointment, process_appointment_ai
+        analyze_appointment(appointment, use_llm=False)
         recompute_queue(appointment.faculty)
         appointment.refresh_from_db()
         broadcast_appointment_created(appointment)
         from notifications import triggers
         triggers.new_request(appointment)
+        if os.getenv("OPENAI_API_KEY") and not appointment.is_emergency:
+            transaction.on_commit(lambda appointment_id=appointment.id: threading.Thread(
+                target=process_appointment_ai, args=(appointment_id,), daemon=True
+            ).start())
 
 
 class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -109,13 +117,25 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
         lock_users(instance.faculty_id, instance.student_id)
         instance.refresh_from_db()  # re-read under the lock: statuses may have just changed
         old_status = instance.status
+        old_reason = instance.reason
         # PUT behaves like PATCH: only the fields this role may edit exist.
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         appointment = serializer.save()
+        if request.user.role == User.Role.STUDENT and appointment.reason != old_reason:
+            from .ai_triage import analyze_appointment
+            analyze_appointment(appointment, use_llm=False)
+            needs_ai_refinement = bool(os.getenv("OPENAI_API_KEY") and not appointment.is_emergency)
+        else:
+            needs_ai_refinement = False
         recompute_queue(appointment.faculty)
         appointment.refresh_from_db()
         broadcast_appointment_updated(appointment)
+        if needs_ai_refinement:
+            from .ai_triage import process_appointment_ai
+            transaction.on_commit(lambda appointment_id=appointment.id: threading.Thread(
+                target=process_appointment_ai, args=(appointment_id,), daemon=True
+            ).start())
 
         # Trigger targeted student notifications on status transitions
         if old_status != appointment.status:
@@ -139,7 +159,7 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
                         actor=fac,
                         category=Notification.Category.STATUS_CHANGE,
                         title='Appointment Declined',
-                        message=f'Your visit request with {fac_name} was declined.',
+                        message=f'Your visit request with {fac_name} was declined. Reason: {appointment.faculty_response_reason or "Please review your request history."}',
                         appointment=appointment,
                     )
                 elif appointment.status == Appointment.Status.COMPLETED:
