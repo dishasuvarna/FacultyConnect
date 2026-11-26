@@ -225,3 +225,16 @@ The student interface provides Kannada/English browser dictation with editable t
 - Browser speech recognition availability depends on browser/device support. Typed requests remain available.
 - Emergency phrase detection is a conservative fast-path, not a medical or safety diagnostic. The application is not a substitute for emergency services.
 - Faculty consultation scheduling continues through the existing appointment/free-slot APIs; this addition does not create or book consultations automatically.
+
+## Deployment (Render + Vercel)
+
+Vercel cannot run Django Channels (WebSockets), so: **backend → Render**, **frontend → Vercel**.
+
+1. Push this repo to GitHub.
+2. **Render**: New → Blueprint → select the repo (uses `render.yaml`; creates the web service + PostgreSQL).
+   After the first deploy, set `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` to your Vercel URL
+   (no trailing slash) and redeploy.
+3. **Vercel**: New Project → same repo → Root Directory `frontend`. Add env vars
+   `VITE_API_BASE=https://<render-service>.onrender.com/api` and
+   `VITE_WS_BASE=wss://<render-service>.onrender.com/ws/events/`, then deploy.
+4. Optional AI keys (`OPENAI_API_KEY`, etc.) go in the Render service's environment.
