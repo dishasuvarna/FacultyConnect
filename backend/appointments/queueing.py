@@ -7,13 +7,13 @@ the queue can never end up with two students being served.
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Case, When, Value, IntegerField, F
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
 from realtime.events import broadcast_appointment_updated, broadcast_turn_event
 
 from .models import Appointment
+from .priority import waiting_key
 from .services import recompute_queue
 from .slots import lock_users
 
@@ -71,19 +71,12 @@ def call_next(faculty, now=None):
         raise ValidationError({
             'detail': 'Finish or skip the student being served before calling the next one.'
         })
-    waiting = (
+    waiting = sorted(
         Appointment.objects.select_for_update(of=('self',))
-        .filter(faculty=faculty, status=Status.APPROVED, checked_in_at__isnull=False)
-        .annotate(effective_priority=Case(
-            When(faculty_priority_override='CRITICAL', then=Value(95)),
-            When(faculty_priority_override='HIGH', then=Value(80)),
-            When(faculty_priority_override='MEDIUM', then=Value(55)),
-            When(faculty_priority_override='LOW', then=Value(20)),
-            default=F('priority_score'), output_field=IntegerField(),
-        ))
-        .order_by('-effective_priority', 'skip_count', 'created_at', 'id')
-        .first()
+        .filter(faculty=faculty, status=Status.APPROVED, checked_in_at__isnull=False),
+        key=waiting_key,
     )
+    waiting = waiting[0] if waiting else None
     if waiting is None:
         raise NotFound('No checked-in students are waiting.')
     waiting.status = Status.SERVING

@@ -16,8 +16,9 @@ export function IntelligentRequests({ user, faculty = [] }) {
   const [lang,setLang]=useState('en-IN');
   const [listening,setListening]=useState(false);
   const [pendingKey,setPendingKey]=useState(null);
+  const [loaded,setLoaded]=useState(false);
 
-  const load=async()=>{ try { setItems(await API.intelligentRequests()); } catch(e){setError(e.message);} };
+  const load=async()=>{ try { setItems(await API.intelligentRequests()); } catch(e){setError(e.message);} finally{setLoaded(true);} };
   useEffect(()=>{
     load();
     const offCreated=Realtime.on('intelligent_request_created',load);
@@ -54,8 +55,11 @@ export function IntelligentRequests({ user, faculty = [] }) {
     catch(e){setError(e.message);}
   };
   const priorityColor={CRITICAL:'#b42318',HIGH:'#c65d12',MEDIUM:'#946200',LOW:'#247447'};
+  // New requests come through the unified "Request a visit" form (Faculty Board). This inbox only
+  // remains for older requests that were sent without a time slot.
+  if(isFaculty&&loaded&&items.length===0&&!error) return null;
   return <section className="panel" style={{marginTop:22}}>
-    <h2>{isFaculty?'AI-assisted request inbox':'Describe an academic or campus issue'}</h2>
+    <h2>{isFaculty?'Earlier requests (sent without a time slot)':'Describe an academic or campus issue'}</h2>
     <p className="lead">{isFaculty?'Review original messages, evidence-based priority recommendations and request history. Faculty retain final authority.':'Typed and Kannada/English voice requests are supported. The system analyses the meaning, urgency, consequences and impact of your message.'}</p>
     <div style={{display:'flex',gap:8,flexWrap:'wrap',fontSize:12,margin:'10px 0 14px'}}>
       <span><b style={{color:priorityColor.LOW}}>LOW</b> 0–39</span>

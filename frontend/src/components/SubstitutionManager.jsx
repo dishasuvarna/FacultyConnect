@@ -220,7 +220,7 @@ export function SubstitutionManager({ user }) {
         <button className="btn sm primary" onClick={()=>act(x.id,'accept')}>Accept</button>
         <button className="btn sm" onClick={()=>act(x.id,'decline')}>Decline</button>
       </div>}
-      {x.status==='PENDING'&&Number(x.original_faculty)===Number(user.id)&&<button className="btn sm" onClick={()=>act(x.id,'cancel')}>Cancel request</button>}
+      {(x.status==='PENDING'||(x.status==='ACCEPTED'&&String(x.date)>=today()))&&Number(x.original_faculty)===Number(user.id)&&<button className="btn sm" onClick={()=>act(x.id,'cancel')}>{x.status==='ACCEPTED'?'Withdraw accepted cover':'Cancel request'}</button>}
     </article>)}
   </section>;
 }

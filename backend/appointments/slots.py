@@ -2,6 +2,8 @@
 from datetime import datetime, time, timedelta
 
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.db.models import F
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -33,11 +35,21 @@ def _name(user):
 
 
 def lock_users(*user_ids):
-    """Serialise concurrent bookings: lock the rows in a fixed order (no-op on SQLite)."""
-    list(User.objects.select_for_update().filter(pk__in=set(user_ids)).order_by('pk'))
+    """Serialise concurrent bookings for the same people.
+
+    PostgreSQL: lock the rows in a fixed order (no deadlocks).
+    SQLite has no row locks, so a no-op UPDATE takes the database write lock instead: the
+    second request waits until the first transaction commits and then re-reads fresh data.
+    Call this first inside the transaction, before any read.
+    """
+    ids = set(user_ids)
+    if connection.vendor == 'sqlite':
+        User.objects.filter(pk__in=ids).update(role=F('role'))
+        return
+    list(User.objects.select_for_update().filter(pk__in=ids).order_by('pk'))
 
 
-def _load_busy(faculty, student, range_start, range_end, exclude_pk=None):
+def _load_busy(faculty, student, range_start, range_end, exclude_pk=None, exclude_pks=()):
     """Active appointments of the faculty member and of the student in the time range."""
     qs = Appointment.objects.filter(
         status__in=Appointment.ACTIVE_STATUSES,
@@ -46,6 +58,8 @@ def _load_busy(faculty, student, range_start, range_end, exclude_pk=None):
     )
     if exclude_pk:
         qs = qs.exclude(pk=exclude_pk)
+    if exclude_pks:
+        qs = qs.exclude(pk__in=list(exclude_pks))
     for_faculty, for_student = [], []
     for a in qs.filter(faculty=faculty):
         for_faculty.append((a.requested_time, a.end_time))
@@ -84,6 +98,8 @@ def check_timetable(faculty, start, duration):
                 f'{_name(faculty)} is busy then ({what}, '
                 f'{entry.start_time:%H:%M}-{entry.end_time:%H:%M}).'
             )
+    if mode == 'absent':
+        return f'{_name(faculty)} is away that day (a substitute is covering). Please choose another date.'
     if mode == 'consultation_hours':
         return f'That time is outside the consultation hours {_name(faculty)} has declared.'
     return f'{_name(faculty)} cannot be booked at that time.'
@@ -104,6 +120,21 @@ def candidate_slots(faculty, day, duration, busy_faculty, busy_student, not_befo
             ):
                 yield start, end
             minute += duration
+
+
+def find_slot(busy_faculty, busy_student, faculty, duration, not_before, days=SUGGESTION_DAYS):
+    """Earliest free slot at or after ``not_before`` (None if nothing within ``days``).
+
+    ``busy_*`` are lists of (start, end); the caller keeps appending slots it hands out.
+    """
+    first_day = timezone.localtime(not_before).date()
+    for offset in range(days + 1):
+        day = first_day + timedelta(days=offset)
+        for start, _ in candidate_slots(
+            faculty, day, duration, busy_faculty, busy_student, not_before
+        ):
+            return start
+    return None
 
 
 def suggest_slots(faculty, student, from_dt, duration, limit=SUGGESTION_LIMIT, exclude_pk=None):

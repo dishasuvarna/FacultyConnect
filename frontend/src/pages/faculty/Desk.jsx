@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { API } from '../../api/endpoints';
 import { Realtime } from '../../api/realtime';
 import { DoorPlate } from '../../components/DoorPlate';
-import { IntelligentRequests } from '../../components/IntelligentRequests';
 import { Icon } from '../../components/Icons';
 import { PageHeader } from '../../components/Layout';
 import { Modal } from '../../components/Modal';
@@ -19,7 +18,6 @@ const NOTE_PRESETS = [
 export function Desk({ user }) {
   const [me, setMe] = useState(null);
   const [appts, setAppts] = useState([]);
-  const [aiRequests, setAiRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState('');
   const [savingNote, setSavingNote] = useState(false);
@@ -33,11 +31,9 @@ export function Desk({ user }) {
   const loadData = async (syncNote = false) => {
     try {
       const [myAvail, myAppts] = await Promise.all([API.myAvailability(), API.appointments()]);
-      const assignedRequests = await API.intelligentRequests().catch(() => []);
       setMe(myAvail);
       if (syncNote) setNote(myAvail.message || '');
       setAppts(myAppts || []);
-      setAiRequests(assignedRequests || []);
     } catch (err) {
       toast(err.message, 'err');
     } finally {
@@ -191,7 +187,6 @@ export function Desk({ user }) {
     });
   const pendingCount = active.filter((a) => a.status === 'PENDING').length;
   const checkedInWaitingCount = active.filter((a) => a.status === 'APPROVED' && Boolean(a.checked_in_at)).length;
-  const aiRequestsAwaitingAction = aiRequests.filter((r) => !['RESOLVED', 'DECLINED'].includes(r.status)).length;
   const doneCount = appts.filter((a) => a.status === 'COMPLETED').length;
 
   const previewPlate = me
@@ -210,8 +205,6 @@ export function Desk({ user }) {
         title="My Desk"
         subtitle="Set your status. Students see it on their board right away, and their requests land in your queue."
       />
-
-      <IntelligentRequests user={user} />
 
       {loading ? (
         <div className="skeleton" style={{ height: '320px' }} />
@@ -237,10 +230,6 @@ export function Desk({ user }) {
             <div className="stat">
               <div className="n">{doneCount}</div>
               <div className="l">Visits completed</div>
-            </div>
-            <div className="stat">
-              <div className="n">{aiRequestsAwaitingAction}</div>
-              <div className="l">AI requests awaiting action</div>
             </div>
           </div>
 
@@ -349,6 +338,8 @@ export function Desk({ user }) {
                           <b>{who}</b>
                           <span>
                             {a.student_username}, {fmtDateTime(a.requested_time)}
+                            {a.status === 'PENDING' && a.time_mode === 'AUTO' ? ' (auto-assigned, tentative)' : ''}
+                            {a.deadline ? ` · deadline ${fmtDateTime(a.deadline)}` : ''}
                             {a.token && `, Token ${a.token}`}
                             {a.checked_in_at && ', Checked in'}
                           </span>

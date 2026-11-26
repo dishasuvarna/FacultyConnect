@@ -247,6 +247,29 @@ class Appointment(models.Model):
         default=''
     )
 
+    # =====================================
+    # UNIFIED REQUEST + SCHEDULING
+    # =====================================
+
+    class TimeMode(models.TextChoices):
+        CHOSEN = 'CHOSEN', 'Chosen by the student'
+        AUTO = 'AUTO', 'Assigned automatically (earliest available)'
+
+    # AUTO slots are tentative while PENDING: the planner may move them when a higher
+    # priority request arrives or a slot is freed. They become fixed once approved.
+    time_mode = models.CharField(
+        max_length=8,
+        choices=TimeMode.choices,
+        default=TimeMode.CHOSEN,
+    )
+
+    # Optional deadline the student gave ("assignment due Friday"); feeds the priority score.
+    deadline = models.DateTimeField(null=True, blank=True)
+
+    # First time shown to the student and how often the planner has moved it since.
+    original_time = models.DateTimeField(null=True, blank=True)
+    reschedule_count = models.PositiveSmallIntegerField(default=0)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

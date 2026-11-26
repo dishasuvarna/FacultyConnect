@@ -87,7 +87,7 @@ def _extract(text, use_llm):
         return facts, "RULES", False
 
 
-def _score(facts, recurrence_count=0, previous_declines=0, emergency=False):
+def _score(facts, recurrence_count=0, previous_declines=0, emergency=False, deadline=None):
     if emergency:
         return 100, "CRITICAL", 0
     urgency = _bounded(facts.get("urgency"))
@@ -99,6 +99,16 @@ def _score(facts, recurrence_count=0, previous_declines=0, emergency=False):
     # Maximum 100 points: urgency 25, immediacy 20, consequence 25,
     # academic impact 20, emotional distress 10.
     base = urgency * 5 + immediacy * 4 + consequence * 5 + impact * 4 + distress * 2
+    if deadline:
+        # Only a deadline the student typed in counts (not one guessed from the wording).
+        from django.utils import timezone
+        hours = (deadline - timezone.now()).total_seconds() / 3600
+        if hours <= 24:
+            base += 10 if hours <= 6 else 8
+        elif hours <= 72:
+            base += 5
+        elif hours <= 168:
+            base += 2
     recurrence_bonus = min(15, min(recurrence_count, 5) * 2 + min(previous_declines, 5))
     score = min(100, max(0, int(round(base + recurrence_bonus))))
     if recurrence_count >= 1 and previous_declines >= 1:
@@ -120,7 +130,8 @@ def analyze_appointment(appointment, use_llm=False):
     facts, source, emergency = _extract(text, use_llm)
     recurrence_count, previous_declines, previous_decline_reasons = _recurrence(appointment)
     score, priority, bonus = _score(
-        facts, recurrence_count, previous_declines, emergency
+        facts, recurrence_count, previous_declines, emergency,
+        deadline=appointment.deadline,
     )
     appointment.priority = priority
     appointment.priority_score = score
@@ -145,6 +156,7 @@ def analyze_appointment(appointment, use_llm=False):
         "previous_decline_reasons": previous_decline_reasons,
         "recurrence_bonus": bonus,
         "score_band": priority,
+        "deadline": appointment.deadline.isoformat() if appointment.deadline else None,
     }
     appointment.save(update_fields=[
         "priority", "priority_score", "is_emergency", "ai_source",

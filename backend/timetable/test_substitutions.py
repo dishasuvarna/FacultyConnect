@@ -96,3 +96,56 @@ class FacultySubstitutionTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("full-day absence", str(response.data).lower())
 
+    def _weekday_after_today(self):
+        day = timezone.localdate() + timedelta(days=1)
+        while day.weekday() > 4:  # skip the weekend so the default college day applies
+            day += timedelta(days=1)
+        return day
+
+    def _accepted_cover(self, on_date, entry=None):
+        return FacultySubstitution.objects.create(
+            date=on_date, original_faculty=self.original, substitute_faculty=self.substitute,
+            timetable_entry=entry, status=FacultySubstitution.Status.ACCEPTED,
+        )
+
+    def test_substitute_is_not_bookable_while_covering_a_class(self):
+        from .services import bookable_windows
+
+        on_date = self._weekday_after_today()
+        entry = TimetableEntry.objects.create(
+            faculty=self.original, weekday=on_date.weekday(),
+            start_time="10:00", end_time="11:00", entry_type="CLASS", title="Data Structures",
+        )
+        _, before = bookable_windows(self.substitute, on_date)
+        self.assertTrue(any(s <= 600 and e >= 660 for s, e in before))
+        self._accepted_cover(on_date, entry)
+        _, after = bookable_windows(self.substitute, on_date)
+        self.assertFalse(any(s < 660 and e > 600 for s, e in after))
+
+    def test_faculty_on_full_day_cover_is_not_bookable(self):
+        from .services import bookable_windows
+
+        on_date = self._weekday_after_today()
+        TimetableEntry.objects.create(
+            faculty=self.original, weekday=on_date.weekday(),
+            start_time="10:00", end_time="11:00", entry_type="CLASS", title="Data Structures",
+        )
+        self._accepted_cover(on_date)
+        mode, windows = bookable_windows(self.original, on_date)
+        self.assertEqual(mode, "absent")
+        self.assertEqual(windows, [])
+
+    def test_original_can_withdraw_an_accepted_substitution(self):
+        on_date = self._weekday_after_today()
+        entry = TimetableEntry.objects.create(
+            faculty=self.original, weekday=on_date.weekday(),
+            start_time="10:00", end_time="11:00", entry_type="CLASS", title="Data Structures",
+        )
+        sub = self._accepted_cover(on_date, entry)
+        self.client.force_authenticate(self.original)
+        response = self.client.patch(
+            f"/api/timetable/substitutions/{sub.id}/", {"action": "cancel"}, format="json"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "CANCELLED")
+

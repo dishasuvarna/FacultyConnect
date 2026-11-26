@@ -2,7 +2,9 @@ from django.db import transaction
 from django.utils import timezone
 from realtime.events import broadcast_queue_updated, broadcast_turn_event
 
+from .allocator import rebalance
 from .models import Appointment
+from .priority import waiting_key
 
 ACTIVE = Appointment.ACTIVE_STATUSES
 
@@ -12,16 +14,12 @@ APPROACH_THRESHOLD = 2
 
 
 def queue_sort_key(appointment):
-    """Serving first, then evidence-based priority, skip fairness, and FIFO tie-break."""
-    override_rank = {"LOW": 20, "MEDIUM": 55, "HIGH": 80, "CRITICAL": 95}
-    effective_score = override_rank.get(appointment.faculty_priority_override, appointment.priority_score or 0)
-    return (
-        appointment.status != Appointment.Status.SERVING,
-        -int(effective_score),
-        appointment.skip_count,
-        appointment.created_at,
-        appointment.id,
-    )
+    """Serving first, then the urgent tier, skip fairness, booked slot time, FIFO tie-break.
+
+    A booked slot is a reservation, so ordinary requests are served in slot order; only
+    urgent ones (emergency / HIGH / CRITICAL) jump ahead. See ``priority.waiting_key``.
+    """
+    return (appointment.status != Appointment.Status.SERVING,) + waiting_key(appointment)
 
 
 @transaction.atomic
@@ -34,6 +32,9 @@ def recompute_queue(faculty):
     Call this after any create, status change or deletion.
     """
     now = timezone.now()
+
+    # Tentative slots may move first (priority / freed slots); positions follow the new times.
+    rebalance(faculty, now)
 
     active = sorted(
         Appointment.objects.select_for_update().filter(faculty=faculty, status__in=ACTIVE),

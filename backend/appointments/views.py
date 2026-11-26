@@ -20,6 +20,7 @@ from .serializers import (
 )
 from . import queueing
 from .services import recompute_queue
+from .allocator import earliest_slot, insert_time, rebalance
 from .slots import MAX_DURATION, MIN_DURATION, lock_users, slots_for_day, validate_booking
 from realtime.events import (
     broadcast_appointment_created,
@@ -62,32 +63,95 @@ class AppointmentListCreateView(generics.ListCreateAPIView):
             queryset = queryset.filter(updated_at__gt=since)
         return queryset
 
+    def create(self, request, *args, **kwargs):
+        response = super().create(request, *args, **kwargs)
+        if response.status_code == 201 and response.data.get('is_emergency'):
+            # Same emergency guidance the old "intelligent request" form gave.
+            from request_intelligence.models import EmergencyContact
+            data = dict(response.data)
+            data.update({
+                'emergency': True,
+                'emergency_number': '112',
+                'campus_contacts': list(
+                    EmergencyContact.objects.filter(active=True).values('name', 'phone', 'role')
+                ),
+            })
+            response.data = data
+        return response
+
     @transaction.atomic
     def perform_create(self, serializer):
-        if self.request.user.role != User.Role.STUDENT:
+        user = self.request.user
+        if user.role != User.Role.STUDENT:
             raise PermissionDenied('Only students can request appointments.')
         faculty = serializer.validated_data['faculty']
-        # Lock faculty + student, then re-check: two simultaneous requests for the same
-        # slot cannot both pass validation.
-        lock_users(faculty.pk, self.request.user.pk)
-        validate_booking(
-            faculty,
-            self.request.user,
-            serializer.validated_data['requested_time'],
-            serializer.validated_data.get('duration_minutes', Appointment.DEFAULT_DURATION_MINUTES),
+        # Lock faculty + student first (this is the first statement of the transaction),
+        # then re-check: two simultaneous requests for the same slot cannot both pass.
+        lock_users(faculty.pk, user.pk)
+        duration = serializer.validated_data.get(
+            'duration_minutes', Appointment.DEFAULT_DURATION_MINUTES
         )
-        appointment = serializer.save(student=self.request.user)
+        requested = serializer.validated_data.get('requested_time')
+        if requested is None:
+            # "Earliest available": the system picks a free slot inside the timetable.
+            from request_intelligence.services import emergency_signal
+            requested = earliest_slot(
+                faculty, user, duration,
+                preempt=bool(emergency_signal(serializer.validated_data.get('reason') or '')),
+            )
+            if requested is None:
+                raise ValidationError({
+                    'detail': 'No free slot in the next two weeks. Please try another faculty member.'
+                })
+            extra = {
+                'requested_time': insert_time(faculty, requested, user.pk),
+                'time_mode': Appointment.TimeMode.AUTO,
+            }
+        else:
+            validate_booking(faculty, user, requested, duration)
+            extra = {'time_mode': Appointment.TimeMode.CHOSEN}
+        appointment = serializer.save(
+            student=user, original_time=extra.get('requested_time', requested), **extra
+        )
         from .ai_triage import analyze_appointment, process_appointment_ai
         analyze_appointment(appointment, use_llm=False)
+        # Priority is known now: let the planner place this request among the tentative ones
+        # (without telling the student their first time "changed").
+        rebalance(appointment.faculty, silent_pks=[appointment.pk])
         recompute_queue(appointment.faculty)
         appointment.refresh_from_db()
         broadcast_appointment_created(appointment)
         from notifications import triggers
         triggers.new_request(appointment)
+        if appointment.is_emergency:
+            transaction.on_commit(lambda appointment_id=appointment.id: threading.Thread(
+                target=_notify_responders, args=(appointment_id,), daemon=True
+            ).start())
         if os.getenv("OPENAI_API_KEY") and not appointment.is_emergency:
             transaction.on_commit(lambda appointment_id=appointment.id: threading.Thread(
                 target=process_appointment_ai, args=(appointment_id,), daemon=True
             ).start())
+
+
+def _notify_responders(appointment_id):
+    """Optional campus-responder webhook (same CAMPUS_EMERGENCY_WEBHOOK the request inbox used)."""
+    url = os.getenv("CAMPUS_EMERGENCY_WEBHOOK")
+    if not url:
+        return
+    try:
+        import json
+        import urllib.request
+        from django.db import close_old_connections
+        close_old_connections()
+        a = Appointment.objects.get(pk=appointment_id)
+        payload = json.dumps({
+            "appointment_id": a.id, "category": "SAFETY", "message": (a.reason or "")[:1000],
+            "student_id": a.student_id, "created_at": a.created_at.isoformat(),
+        }).encode()
+        urllib.request.urlopen(urllib.request.Request(
+            url, data=payload, headers={"Content-Type": "application/json"}), timeout=5).read()
+    except Exception:
+        pass  # never blocks the 112 guidance shown to the student
 
 
 class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):

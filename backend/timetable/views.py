@@ -254,7 +254,7 @@ def _has_schedule_conflict(substitute, on_date, entries, exclude_id=None):
     for entry in entries:
         if TimetableEntry.overlapping(
             substitute.id, on_date.weekday(), entry.start_time, entry.end_time
-        ).exists():
+        ).filter(entry_type__in=TimetableEntry.BLOCKING_TYPES).exists():
             return True, f"Conflicts with {entry.title or entry.get_entry_type_display()} in the substitute's timetable."
         clash = FacultySubstitution.objects.filter(
             date=on_date, substitute_faculty=substitute,
@@ -362,7 +362,12 @@ class SubstitutionSuggestionsView(APIView):
                 continue
             # Transparent fit score: subject match (up to 60), remaining capacity (up to 40).
             expertise_score = min(60, match * 15)
-            capacity_score = max(0, 40 - min(40, workload * 2))
+            covers_that_day = FacultySubstitution.objects.filter(
+                date=on_date, substitute_faculty=candidate,
+                status__in=[FacultySubstitution.Status.PENDING, FacultySubstitution.Status.ACCEPTED],
+            ).count()
+            # Spread cover fairly: each cover already agreed for that day costs 10 points.
+            capacity_score = max(0, 40 - min(40, workload * 2) - min(20, covers_that_day * 10))
             fit_score = expertise_score + capacity_score
             reasons = []
             if match:
@@ -372,6 +377,8 @@ class SubstitutionSuggestionsView(APIView):
             else:
                 reasons.append("No exact expertise keyword match; faculty review recommended")
             reasons.append(f"{workload} open intelligent request(s)")
+            if covers_that_day:
+                reasons.append(f"Already covering {covers_that_day} other substitution(s) that day")
             reasons.append("No timetable conflict detected for the requested period")
             ranked.append((fit_score, match, -workload, candidate.id, candidate, reasons))
         ranked.sort(reverse=True, key=lambda row: (row[0], row[1], row[2], -row[3]))
@@ -483,6 +490,7 @@ class SubstitutionDetailView(APIView):
         )
         _lock_faculty_pair(item.original_faculty_id, item.substitute_faculty_id)
         action = request.data.get("action")
+        was_accepted = False
         if request.user.pk == item.substitute_faculty_id and item.status == FacultySubstitution.Status.PENDING:
             if action == "accept":
                 if _date_is_past(item.date):
@@ -502,13 +510,27 @@ class SubstitutionDetailView(APIView):
                 item.status = FacultySubstitution.Status.DECLINED
             else:
                 return Response({"detail": "Use accept or decline."}, status=400)
-        elif request.user.pk == item.original_faculty_id and item.status == FacultySubstitution.Status.PENDING and action == "cancel":
+        elif request.user.pk == item.original_faculty_id and action == "cancel" and item.status in (
+            FacultySubstitution.Status.PENDING, FacultySubstitution.Status.ACCEPTED
+        ):
+            if item.status == FacultySubstitution.Status.ACCEPTED:
+                # An agreed cover can still be withdrawn, but only before the class happens.
+                if _date_is_past(item.date):
+                    return Response({"detail": "This substitution date has already passed."}, status=409)
+                covered = [item.timetable_entry] if item.timetable_entry_id else list(
+                    TimetableEntry.objects.filter(faculty=item.original_faculty_id, weekday=item.date.weekday())
+                )
+                if _period_already_ended(item.date, covered):
+                    return Response({"detail": "The covered timetable blocks have already ended today."}, status=409)
+                was_accepted = True
             item.status = FacultySubstitution.Status.CANCELLED
         else:
             return Response({"detail": "You cannot update this substitution."}, status=403)
         item.save(update_fields=["status", "updated_at"])
         if item.status == FacultySubstitution.Status.ACCEPTED:
             _notify_timetable_change([item.original_faculty_id, item.substitute_faculty_id], item.date, "SUBSTITUTION_ACCEPTED")
+        elif was_accepted:
+            _notify_timetable_change([item.original_faculty_id, item.substitute_faculty_id], item.date, "SUBSTITUTION_CANCELLED")
         try:
             from notifications.models import Notification
             from notifications.services import send_notification

@@ -127,3 +127,22 @@ def completed(appointment):
 @_safe
 def no_show_marked(appointment):
     skipped(appointment)
+
+
+@_safe
+def rescheduled(appointment, old_time):
+    """The planner moved a tentative slot (higher priority request, freed slot, emergency)."""
+    from django.utils import timezone
+    before = timezone.localtime(old_time).strftime('%a %d %b, %H:%M')
+    send_notification(
+        recipient=appointment.student,
+        actor=appointment.faculty,
+        category=Category.STATUS_CHANGE,
+        title='Your visit time changed',
+        message=(
+            f'Your tentative visit with {_name(appointment.faculty)} moved from {before} '
+            f'to {_when(appointment)} because of request priorities or a newly freed slot. '
+            'The time becomes fixed once the faculty member approves it.'
+        ),
+        appointment=appointment,
+    )

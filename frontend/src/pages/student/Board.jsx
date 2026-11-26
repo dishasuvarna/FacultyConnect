@@ -2,11 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { API } from '../../api/endpoints';
 import { Realtime } from '../../api/realtime';
 import { DoorPlate } from '../../components/DoorPlate';
-import { IntelligentRequests } from '../../components/IntelligentRequests';
 import { Icon } from '../../components/Icons';
 import { PageHeader } from '../../components/Layout';
 import { Modal } from '../../components/Modal';
-import { isActive, Lamp, minBookingTime, STATUS, STATUS_ORDER, statusMeta, toLocalInput } from '../../components/StatusLamp';
+import { fmtDateTime, isActive, Lamp, minBookingTime, STATUS, STATUS_ORDER, statusMeta, toLocalInput } from '../../components/StatusLamp';
 import { TimetableModal } from '../../components/TimetableModal';
 import { useToast } from '../../components/Toast';
 
@@ -19,7 +18,17 @@ export function Board({ user, onNavigate }) {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [activeTtFaculty, setActiveTtFaculty] = useState(null);
   const [bookingFaculty, setBookingFaculty] = useState(null);
-  const [bookingTime, setBookingTime] = useState('');
+  // Unified request: "earliest available" (auto) or a slot picked from the real free slots.
+  const [whenMode, setWhenMode] = useState('auto');
+  const [slotDate, setSlotDate] = useState('');
+  const [slotList, setSlotList] = useState([]);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [slotsMode, setSlotsMode] = useState('');
+  const [selectedSlot, setSelectedSlot] = useState('');
+  const [wantedTime, setWantedTime] = useState('');
+  const [bookingDeadline, setBookingDeadline] = useState('');
+  const [hasDeadline, setHasDeadline] = useState(false);
+  const [emergencyNotice, setEmergencyNotice] = useState(null);
   const [bookingReason, setBookingReason] = useState('');
   const [bookingError, setBookingError] = useState('');
   const [suggestedSlots, setSuggestedSlots] = useState([]);
@@ -63,14 +72,52 @@ export function Board({ user, onNavigate }) {
     };
   }, []);
 
+  const toDateStr = (d) => toLocalInput(d).slice(0, 10);
+
+  // Load the faculty member's real free slots (timetable, lunch, classes, other bookings).
+  useEffect(() => {
+    if (!bookingFaculty || whenMode !== 'pick' || !slotDate) return undefined;
+    let cancelled = false;
+    setSlotsLoading(true);
+    API.slots({ faculty: bookingFaculty.faculty || bookingFaculty.id, date: slotDate })
+      .then((res) => {
+        if (cancelled) return;
+        const slots = res.slots || [];
+        setSlotList(slots);
+        setSlotsMode(res.mode || '');
+        setSelectedSlot((cur) => {
+          if (cur && slots.some((x) => new Date(x.start).getTime() === new Date(cur).getTime())) return cur;
+          if (wantedTime) {
+            const [h, m] = wantedTime.split(':');
+            const want = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+            const match = slots.find((x) => x.label === want);
+            if (match) return match.start;
+          }
+          return '';
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) setBookingError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setSlotsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bookingFaculty, whenMode, slotDate]);
+
   const openBook = (faculty, prefill = null) => {
     setBookingFaculty(faculty);
     setBookingReason('');
+    setBookingDeadline('');
+    setHasDeadline(false);
     setBookingError('');
     setSuggestedSlots([]);
-
-    let d = new Date(Date.now() + 60 * 60000);
-    d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0);
+    setEmergencyNotice(null);
+    setSelectedSlot('');
+    setSlotList([]);
+    setWantedTime('');
 
     if (prefill && prefill.dayIdx !== undefined && prefill.timeStr) {
       const targetDay = prefill.dayIdx;
@@ -87,27 +134,51 @@ export function Board({ user, onNavigate }) {
       }
       const targetDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
       targetDate.setHours(Number(h), Number(m), 0, 0);
-      d = targetDate;
+      setWhenMode('pick');
+      setWantedTime(prefill.timeStr);
+      setSlotDate(toDateStr(targetDate));
+    } else {
+      setWhenMode('auto');
+      setSlotDate(toDateStr(new Date()));
     }
+  };
 
-    setBookingTime(toLocalInput(d));
+  const finishBooking = (res) => {
+    setBookingFaculty(null);
+    setEmergencyNotice(null);
+    toast(
+      res.time_mode === 'AUTO'
+        ? `Request sent! Tentative time ${fmtDateTime(res.requested_time)}; it can still move until the faculty member approves. You are number ${res.queue_position} in line.`
+        : `Request sent! You are number ${res.queue_position} in line.`
+    );
+    onNavigate('tickets');
   };
 
   const handleBookingSubmit = async (e) => {
     e.preventDefault();
+    if (whenMode === 'pick' && !selectedSlot) {
+      setBookingError('Choose one of the free slots, or switch to "Earliest available".');
+      return;
+    }
     setBookingLoading(true);
     setBookingError('');
     setSuggestedSlots([]);
 
     try {
-      const res = await API.createAppointment({
+      const body = {
         faculty: bookingFaculty.faculty || bookingFaculty.id,
-        requested_time: new Date(bookingTime).toISOString(),
         reason: bookingReason.trim(),
-      });
-      setBookingFaculty(null);
-      toast(`Request sent! You are number ${res.queue_position} in line.`);
-      onNavigate('tickets');
+      };
+      if (whenMode === 'auto') body.auto_assign = true;
+      else body.requested_time = new Date(selectedSlot).toISOString();
+      if (bookingDeadline) body.deadline = new Date(bookingDeadline).toISOString();
+
+      const res = await API.createAppointment(body);
+      if (res.emergency) {
+        setEmergencyNotice(res); // show the 112 guidance first
+        return;
+      }
+      finishBooking(res);
     } catch (err) {
       setBookingError(err.message);
       if (err.data && err.data.suggested_slots) {
@@ -136,10 +207,8 @@ export function Board({ user, onNavigate }) {
     <>
       <PageHeader
         title="Faculty Board"
-        subtitle="See who is in before you walk over. Book a visit and track your place in line."
+        subtitle="See who is in before you walk over. Describe your issue, get the earliest free slot (or pick one) and track your place in line."
       />
-
-      <IntelligentRequests user={user} faculty={list} />
 
       <div className="toolbar">
         <div className="search">
@@ -252,10 +321,38 @@ export function Board({ user, onNavigate }) {
       <Modal
         isOpen={Boolean(bookingFaculty)}
         onClose={() => setBookingFaculty(null)}
-        title="Book a Visit"
-        subtitle="Your request joins the queue. The faculty member approves or rejects it."
+        title="Request a visit"
+        subtitle="Describe your issue. Your request is prioritised, gets a time inside the faculty timetable and joins the queue."
       >
-        {bookingFaculty && (
+        {bookingFaculty && emergencyNotice && (
+          <div role="alert">
+            <h3 style={{ color: '#b42318' }}>Potential emergency — act now</h3>
+            <p>
+              <b>
+                Call India emergency services: <a href="tel:112">112</a>
+              </b>
+            </p>
+            <p>
+              Do not wait for the faculty member or this application. Move to safety and contact emergency services
+              immediately.
+            </p>
+            {(emergencyNotice.campus_contacts || []).map((c) => (
+              <p key={c.phone}>
+                {c.name} — {c.phone} {c.role}
+              </p>
+            ))}
+            <p>
+              Your request was also sent to {bookingFaculty.faculty_name} as top priority (
+              {fmtDateTime(emergencyNotice.requested_time)}).
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn primary" onClick={() => finishBooking(emergencyNotice)}>
+                Continue
+              </button>
+            </div>
+          </div>
+        )}
+        {bookingFaculty && !emergencyNotice && (
           <form onSubmit={handleBookingSubmit}>
             <div className="modal-plate" style={{ alignItems: 'flex-start' }}>
               <div>
@@ -308,8 +405,11 @@ export function Board({ user, onNavigate }) {
                             className="btn sm"
                             style={{ background: '#fff', border: '1px solid #c93a31', fontSize: '12px', padding: '3px 8px' }}
                             onClick={() => {
-                              setBookingTime(toLocalInput(dt));
+                              setWhenMode('pick');
+                              setSlotDate(toDateStr(dt));
+                              setSelectedSlot(dt.toISOString());
                               setBookingError('');
+                              setSuggestedSlots([]);
                             }}
                           >
                             {label}
@@ -323,31 +423,133 @@ export function Board({ user, onNavigate }) {
             )}
 
             <div className="field">
-              <label htmlFor="b-time">Preferred Time</label>
-              <input
-                className="input"
-                type="datetime-local"
-                id="b-time"
-                min={minBookingTime()}
-                value={bookingTime}
-                onChange={(e) => setBookingTime(e.target.value)}
-                required
-              />
+              <label>1. When would you like to meet?</label>
+              <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', margin: '4px 0 8px' }}>
+                <label style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                  <input
+                    type="radio"
+                    name="when-mode"
+                    checked={whenMode === 'auto'}
+                    onChange={() => setWhenMode('auto')}
+                  />
+                  Earliest available (recommended)
+                </label>
+                <label style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                  <input
+                    type="radio"
+                    name="when-mode"
+                    checked={whenMode === 'pick'}
+                    onChange={() => setWhenMode('pick')}
+                  />
+                  Pick a slot
+                </label>
+              </div>
+              {whenMode === 'auto' && (
+                <small>
+                  You get the first free time inside the faculty timetable; urgent requests are placed first. Until the
+                  faculty member approves, the time is tentative and may move earlier or later. You will be notified.
+                </small>
+              )}
+              {whenMode === 'pick' && (
+                <>
+                  <label htmlFor="b-slot-date" style={{ display: 'block', fontSize: '13px', margin: '4px 0' }}>
+                    Meeting date, then tap a free time below
+                  </label>
+                  <input
+                    className="input"
+                    id="b-slot-date"
+                    type="date"
+                    aria-label="Meeting date"
+                    min={toDateStr(new Date())}
+                    value={slotDate}
+                    onChange={(e) => {
+                      setSlotDate(e.target.value);
+                      setSelectedSlot('');
+                    }}
+                    required
+                  />
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
+                    {slotsLoading ? (
+                      <small>Loading free slots…</small>
+                    ) : slotList.length === 0 ? (
+                      <small>
+                        {slotsMode === 'closed'
+                          ? 'No consultation is available on this day.'
+                          : 'No free slots on this day. Try another date or choose "Earliest available".'}
+                      </small>
+                    ) : (
+                      slotList.map((sl) => (
+                        <button
+                          key={sl.start}
+                          type="button"
+                          aria-pressed={selectedSlot === sl.start}
+                          className={`btn sm ${selectedSlot === sl.start ? 'primary' : ''}`}
+                          onClick={() => setSelectedSlot(sl.start)}
+                        >
+                          {sl.label}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                  {slotsMode === 'consultation_hours' && (
+                    <small style={{ display: 'block', marginTop: '6px' }}>
+                      Showing the consultation hours this faculty member has declared.
+                    </small>
+                  )}
+                </>
+              )}
             </div>
 
             <div className="field">
-              <label htmlFor="b-reason">What do you need help with?</label>
+              <label htmlFor="b-reason">Describe your issue. Include any deadline and what happens if it is delayed.</label>
               <textarea
                 className="input"
                 id="b-reason"
                 required
                 minLength={5}
-                maxLength={500}
-                placeholder="For example: doubt in DBMS assignment or project guidance"
+                maxLength={1000}
+                placeholder="For example: doubt in DBMS assignment, my record is due tomorrow and I cannot submit without a signature"
                 value={bookingReason}
                 onChange={(e) => setBookingReason(e.target.value)}
                 rows={3}
               />
+            </div>
+
+            <div className="field">
+              <label style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                <input
+                  type="checkbox"
+                  checked={hasDeadline}
+                  onChange={(e) => {
+                    setHasDeadline(e.target.checked);
+                    if (!e.target.checked) setBookingDeadline('');
+                  }}
+                />
+                2. My issue has a deadline (optional)
+              </label>
+              {hasDeadline && (
+                <>
+                  <input
+                    className="input"
+                    type="datetime-local"
+                    id="b-deadline"
+                    aria-label="Issue deadline"
+                    min={minBookingTime()}
+                    value={bookingDeadline}
+                    onChange={(e) => setBookingDeadline(e.target.value)}
+                    style={{ marginTop: '6px' }}
+                  />
+                  <small>This is when your work is due, not the meeting time. An earlier deadline raises the priority of your request.</small>
+                </>
+              )}
+            </div>
+
+            <div
+              role="note"
+              style={{ padding: '10px', margin: '4px 0 12px', border: '1px solid #b42318', borderRadius: '8px', fontSize: '13px' }}
+            >
+              <b>Immediate danger or medical emergency?</b> Call India emergency services at <a href="tel:112">112</a>{' '}
+              now. Do not wait for this form or a faculty response.
             </div>
 
             <div className="modal-actions">
@@ -355,7 +557,7 @@ export function Board({ user, onNavigate }) {
                 Cancel
               </button>
               <button type="submit" className="btn primary" disabled={bookingLoading}>
-                {bookingLoading ? 'Sending...' : 'Send Request'}
+                {bookingLoading ? 'Sending...' : 'Send request'}
               </button>
             </div>
           </form>

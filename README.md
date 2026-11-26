@@ -106,6 +106,30 @@ Tests: `python manage.py test config request_intelligence academic_assistant app
   - `Skip & No-Show`: First skip moves to back of queue; second skip marks `NO_SHOW`.
   - `Turn Approaching Alert`: Real-time notification when a student moves to within 2 spots of the front.
 
+### 2b. Unified request + scheduling (Book a Visit and Intelligent Request merged)
+One form ("Request a visit" on the Faculty Board) replaces the separate booking form and the
+AI request box. The student describes the issue, optionally adds a deadline, and either
+picks a real free slot (`GET /appointments/slots/`) or chooses **Earliest available**
+(`auto_assign: true`). Everything is one `Appointment`, so the AI priority, emergency
+fast-path (112 guidance + optional `CAMPUS_EMERGENCY_WEBHOOK`), timetable rules, queue and
+notifications all apply to every request. The old `/requests/` inbox stays only for older
+requests and disappears from the faculty desk when there are none.
+
+**Who gets which time** (`appointments/allocator.py`, `planner.py`, `priority.py`)
+- A booked slot is a reservation, claimed first come first served under a lock.
+- Tentative (PENDING) "earliest available" slots are re-planned by priority (score, then
+  earlier deadline, then arrival) after every create / approve / reject / cancel. A higher
+  priority request that arrives later gets the earlier time; the other student is notified.
+- APPROVED, SERVING, checked-in and slots starting within 30 minutes (`FREEZE_MINUTES`) never move.
+- A slot the student picked themselves only moves when an emergency needs that time.
+- Emergencies take the earliest free slot and jump the queue; HIGH/CRITICAL also jump ahead
+  of earlier slots; everyone else is called in slot order. A faculty "LOW" override waits last.
+- Slots always stay inside the faculty timetable (classes, meetings, lunch, consultation hours).
+- On SQLite the booking lock is a write lock (`slots.lock_users`); on PostgreSQL it is a row lock.
+
+Tests: `python -m unittest appointments.test_planner` (no database needed) and
+`python manage.py test appointments`.
+
 ### 3. AI-Based Waiting-Time Prediction
 - **Feature Extraction**: Number of students ahead, faculty-specific historical average duration, Bayesian shrinkage with department benchmark, time-of-day traffic multipliers, active consultation elapsed time, and historical skip rates.
 - **Live Output**: Estimated waiting times (`estimated_wait_minutes`, `estimated_wait_text`) delivered via REST and WebSocket events.

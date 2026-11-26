@@ -12,7 +12,6 @@ import { useToast } from '../../components/Toast';
 export function Tickets({ user, onNavigate }) {
   const [tab, setTab] = useState('active');
   const [appts, setAppts] = useState([]);
-  const [requests, setRequests] = useState([]);
   const [avail, setAvail] = useState(new Map());
   const [queues, setQueues] = useState(new Map());
   const [loading, setLoading] = useState(true);
@@ -28,9 +27,7 @@ export function Tickets({ user, onNavigate }) {
   const loadData = async () => {
     try {
       const [a, av] = await Promise.all([API.appointments(), API.availability()]);
-      const intelligent = await API.intelligentRequests().catch(() => []);
       setAppts(a || []);
-      setRequests(intelligent || []);
       const avMap = new Map((av || []).map((f) => [f.faculty, f]));
       setAvail(avMap);
 
@@ -53,10 +50,6 @@ export function Tickets({ user, onNavigate }) {
         loadData();
       }
     });
-
-    const refreshRequests = () => API.intelligentRequests().then((rows) => setRequests(rows || [])).catch(() => {});
-    const unsubRequestCreated = Realtime.on('intelligent_request_created', refreshRequests);
-    const unsubRequestUpdated = Realtime.on('intelligent_request_updated', refreshRequests);
 
     const unsubPos = Realtime.on('my_queue_position_updated', (posData) => {
       setAppts((prev) =>
@@ -103,8 +96,6 @@ export function Tickets({ user, onNavigate }) {
       window.clearInterval(poll);
       document.removeEventListener('visibilitychange', onFocus);
       unsubCreated();
-      unsubRequestCreated();
-      unsubRequestUpdated();
       unsubPos();
       unsubUpd();
       unsubDel();
@@ -264,6 +255,7 @@ export function Tickets({ user, onNavigate }) {
                       <span>
                         <Icon name="calendar" size={15} />
                         {fmtDateTime(a.requested_time)}
+                        {a.status === 'PENDING' && a.time_mode === 'AUTO' && ' (tentative)'}
                       </span>
                       {a.faculty_cabin && (
                         <span>
@@ -312,6 +304,9 @@ export function Tickets({ user, onNavigate }) {
                       <span className="pill" style={{fontSize:11}}>Priority: {a.priority || 'MEDIUM'} · {a.faculty_priority_override ? 'Faculty override' : `AI score ${a.priority_score ?? 40}/100`}</span>
                       {a.ai_analysis?.recurrence_count > 0 && <span className="pill" style={{fontSize:11}}>Repeated issue · {a.ai_analysis.recurrence_count} earlier</span>}
                     </div>
+                    {a.status === 'PENDING' && a.time_mode === 'AUTO' && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>This time was assigned automatically. It can move earlier or later until the faculty member approves, and you will be notified.</small>}
+                    {a.reschedule_count > 0 && a.original_time && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>Moved {a.reschedule_count} time(s) from {fmtDateTime(a.original_time)} because of request priorities or a freed slot.</small>}
+                    {a.deadline && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>Your deadline: {fmtDateTime(a.deadline)}</small>}
                     {a.faculty_priority_override && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>AI recommended {a.recommended_priority}; faculty adjusted it. Reason: {a.faculty_override_reason}</small>}
                     {a.ai_analysis?.explanation && <small style={{display:'block',marginTop:5,color:'var(--muted)'}}>Why this priority? ({a.ai_source === 'LLM' ? 'language model' : a.ai_source === 'EMERGENCY' ? 'emergency fast path' : 'local fallback'}) {a.ai_analysis.explanation}</small>}
                     {a.ai_analysis?.evidence?.length > 0 && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>Evidence considered: {a.ai_analysis.evidence.join(' · ')}</small>}
@@ -382,34 +377,6 @@ export function Tickets({ user, onNavigate }) {
           </div>
         </div>
       )}
-
-      <section className="panel" style={{ marginTop: 22 }}>
-        <h2>My submitted requests</h2>
-        <p className="lead">Academic and campus requests submitted through the AI request form also appear here, alongside your appointment tokens. Updates refresh automatically.</p>
-        {requests.length === 0 ? (
-          <div className="empty">
-            <div className="empty-title">No additional requests yet</div>
-            <div className="empty-sub">Requests you submit from the faculty board will appear here.</div>
-          </div>
-        ) : requests.map((r) => (
-          <article key={r.id} className="panel" style={{ margin: '10px 0', background: 'var(--surface, #fff)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-              <b>Request #{r.id} · {(r.kind || 'ACADEMIC').replaceAll('_', ' ')}</b>
-              <span className="pill">{r.priority || 'MEDIUM'} · {r.score ?? 0}/100</span>
-            </div>
-            <p style={{ whiteSpace: 'pre-wrap', margin: '8px 0' }}>{r.original_message}</p>
-            <div className="ticket-meta">
-              <span>Faculty: <b>{r.faculty_name || 'Awaiting assignment'}</b></span>
-              <span>Status: <b>{(r.status || 'NEW').replaceAll('_', ' ')}</b></span>
-              {r.deadline && <span>Deadline: <b>{new Date(r.deadline).toLocaleString()}</b></span>}
-            </div>
-            {r.ai_summary && <small style={{ display: 'block', marginTop: 6, color: 'var(--muted)' }}>AI summary: {r.ai_summary}</small>}
-            {r.reasoning && <small style={{ display: 'block', marginTop: 4, color: 'var(--muted)' }}>Assessment: {r.reasoning}</small>}
-            {r.response_reason && <small style={{ display: 'block', marginTop: 4, color: 'var(--muted)' }}>Faculty response: {r.response_reason}</small>}
-            {r.kind === 'SAFETY' && <div role="alert" style={{ marginTop: 8, color: '#b42318', fontWeight: 700 }}>Potential emergency: call 112 immediately. Do not wait for an in-app response.</div>}
-          </article>
-        ))}
-      </section>
 
       {/* QR Pass Modal */}
       <QRPassModal

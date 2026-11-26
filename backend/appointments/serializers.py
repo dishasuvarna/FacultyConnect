@@ -40,6 +40,8 @@ class AppointmentSerializer(serializers.ModelSerializer):
     estimated_wait_text = serializers.SerializerMethodField()
     priority = serializers.SerializerMethodField()
     recommended_priority = serializers.CharField(source='priority', read_only=True)
+    # Write-only switch: "give me the earliest available slot" (requested_time is then ignored).
+    auto_assign = serializers.BooleanField(write_only=True, required=False, default=False)
 
     class Meta:
         model = Appointment
@@ -58,6 +60,11 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'faculty_department',
             'faculty_cabin',
             'requested_time',
+            'auto_assign',
+            'time_mode',
+            'deadline',
+            'original_time',
+            'reschedule_count',
             'duration_minutes',
             'status',
             'queue_position',
@@ -87,7 +94,9 @@ class AppointmentSerializer(serializers.ModelSerializer):
             'estimated_wait_minutes', 'estimated_wait_text', 'priority', 'recommended_priority',
             'priority_score', 'faculty_priority_override', 'faculty_override_reason', 'faculty_response_reason',
             'ai_analysis', 'ai_source', 'is_emergency',
+            'time_mode', 'original_time', 'reschedule_count',
         ]
+        extra_kwargs = {'requested_time': {'required': False}}
 
     def get_priority(self, obj):
         return obj.faculty_priority_override or obj.priority
@@ -120,6 +129,11 @@ class AppointmentSerializer(serializers.ModelSerializer):
     def validate_requested_time(self, value):
         return _check_future(value)
 
+    def validate_deadline(self, value):
+        if value is not None and value <= timezone.now():
+            raise serializers.ValidationError('The deadline must be in the future.')
+        return value
+
     def validate_duration_minutes(self, value):
         if not MIN_DURATION <= value <= MAX_DURATION or value % 5:
             raise serializers.ValidationError(
@@ -130,6 +144,13 @@ class AppointmentSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         request = self.context.get('request')
         faculty = attrs.get('faculty')
+        auto = attrs.pop('auto_assign', False)
+        if auto:
+            attrs.pop('requested_time', None)
+        elif attrs.get('requested_time') is None:
+            raise serializers.ValidationError({
+                'requested_time': 'Pick a time, or choose "earliest available".'
+            })
         if request and faculty:
             if faculty.pk == request.user.pk:
                 raise serializers.ValidationError('You cannot book yourself.')
@@ -142,12 +163,15 @@ class AppointmentSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     'You already have an active appointment with this faculty member.'
                 )
-            validate_booking(
-                faculty,
-                request.user,
-                attrs['requested_time'],
-                attrs.get('duration_minutes', Appointment.DEFAULT_DURATION_MINUTES),
-            )
+            if not auto:
+                # Early, friendly check with suggested slots. The create view repeats it
+                # under a lock, and automatic requests are placed there.
+                validate_booking(
+                    faculty,
+                    request.user,
+                    attrs['requested_time'],
+                    attrs.get('duration_minutes', Appointment.DEFAULT_DURATION_MINUTES),
+                )
         return attrs
 
 
@@ -172,6 +196,11 @@ class AppointmentStudentUpdateSerializer(_StrictUpdateMixin, serializers.ModelSe
 
     def validate_requested_time(self, value):
         return _check_future(value)
+
+    def update(self, instance, validated_data):
+        if 'requested_time' in validated_data:
+            validated_data['time_mode'] = Appointment.TimeMode.CHOSEN  # the planner leaves it alone
+        return super().update(instance, validated_data)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

@@ -17,6 +17,23 @@ def get_token_for_user(user):
     return str(AccessToken.for_user(user))
 
 
+async def collect_events(comm, wanted, limit=10):
+    """Read events until every name in ``wanted`` has arrived.
+
+    Other events (e.g. notification_created) may be interleaved, so the test must not
+    depend on an exact count or order.
+    """
+    seen = []
+    remaining = set(wanted)
+    for _ in range(limit):
+        if not remaining:
+            break
+        event = (await comm.receive_json_from())['event']
+        seen.append(event)
+        remaining.discard(event)
+    return seen
+
+
 class RealtimeWebsocketTests(APITransactionTestCase):
     def setUp(self):
         self.student = User.objects.create_user(
@@ -147,18 +164,12 @@ class RealtimeWebsocketTests(APITransactionTestCase):
         appt_id = res.data['id']
 
         # Faculty receives appointment_created and queue_updated
-        fac_events = [
-            (await fac_comm.receive_json_from())['event'],
-            (await fac_comm.receive_json_from())['event'],
-        ]
+        fac_events = await collect_events(fac_comm, ['appointment_created', 'queue_updated'])
         self.assertIn('appointment_created', fac_events)
         self.assertIn('queue_updated', fac_events)
 
         # Student receives appointment_created and my_queue_position_updated
-        stu_events = [
-            (await stu_comm.receive_json_from())['event'],
-            (await stu_comm.receive_json_from())['event'],
-        ]
+        stu_events = await collect_events(stu_comm, ['appointment_created', 'my_queue_position_updated'])
         self.assertIn('appointment_created', stu_events)
         self.assertIn('my_queue_position_updated', stu_events)
 
@@ -175,18 +186,12 @@ class RealtimeWebsocketTests(APITransactionTestCase):
         self.assertEqual(res_patch.status_code, 200)
 
         # Student receives appointment_updated and my_queue_position_updated
-        stu_patch_events = [
-            (await stu_comm.receive_json_from())['event'],
-            (await stu_comm.receive_json_from())['event'],
-        ]
+        stu_patch_events = await collect_events(stu_comm, ['appointment_updated', 'my_queue_position_updated'])
         self.assertIn('appointment_updated', stu_patch_events)
         self.assertIn('my_queue_position_updated', stu_patch_events)
 
         # Faculty also receives queue_updated and appointment_updated
-        fac_patch_events = [
-            (await fac_comm.receive_json_from())['event'],
-            (await fac_comm.receive_json_from())['event'],
-        ]
+        fac_patch_events = await collect_events(fac_comm, ['appointment_updated', 'queue_updated'])
         self.assertIn('appointment_updated', fac_patch_events)
         self.assertIn('queue_updated', fac_patch_events)
 
@@ -199,10 +204,7 @@ class RealtimeWebsocketTests(APITransactionTestCase):
         self.assertEqual(res_del.status_code, 204)
 
         # Faculty receives appointment_deleted and queue_updated
-        fac_del_events = [
-            (await fac_comm.receive_json_from())['event'],
-            (await fac_comm.receive_json_from())['event'],
-        ]
+        fac_del_events = await collect_events(fac_comm, ['appointment_deleted', 'queue_updated'])
         self.assertIn('appointment_deleted', fac_del_events)
         self.assertIn('queue_updated', fac_del_events)
 
