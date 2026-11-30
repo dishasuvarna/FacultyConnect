@@ -51,6 +51,18 @@ class QueueBase(APITestCase):
         return appt
 
 
+class QueueBroadcastTests(QueueBase):
+    def test_each_appointment_position_is_broadcast_even_for_same_student(self):
+        first = self.make(self.s1)
+        second = self.make(self.s1)
+        with patch('appointments.services.broadcast_queue_updated') as broadcast:
+            recompute_queue(self.prof)
+        positions = broadcast.call_args.args[2]
+        self.assertEqual(len(positions), 2)
+        self.assertEqual({item[1]['appointment_id'] for item in positions}, {first.id, second.id})
+        self.assertTrue(all(item[0] == self.s1.id for item in positions))
+
+
 class TokenTests(QueueBase):
     def test_every_appointment_gets_a_unique_token(self):
         tokens = {self.make(s).token for s in (self.s1, self.s2, self.s3)}

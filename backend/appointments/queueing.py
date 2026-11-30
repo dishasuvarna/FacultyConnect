@@ -13,6 +13,8 @@ from rest_framework.exceptions import NotFound, ValidationError
 from realtime.events import broadcast_appointment_updated, broadcast_turn_event
 
 from .models import Appointment
+from .overrun import validate_extension
+from .priority import waiting_key
 from .services import recompute_queue
 from .slots import lock_users
 
@@ -70,12 +72,12 @@ def call_next(faculty, now=None):
         raise ValidationError({
             'detail': 'Finish or skip the student being served before calling the next one.'
         })
-    waiting = (
+    waiting = sorted(
         Appointment.objects.select_for_update(of=('self',))
-        .filter(faculty=faculty, status=Status.APPROVED, checked_in_at__isnull=False)
-        .order_by('skip_count', 'created_at', 'id')
-        .first()
+        .filter(faculty=faculty, status=Status.APPROVED, checked_in_at__isnull=False),
+        key=waiting_key,
     )
+    waiting = waiting[0] if waiting else None
     if waiting is None:
         raise NotFound('No checked-in students are waiting.')
     waiting.status = Status.SERVING
@@ -146,4 +148,28 @@ def cancel(appointment, by_role='STUDENT'):
     result = _finish(a)
     from notifications import triggers
     triggers.cancelled(result, by_role)
+    return result
+
+
+@transaction.atomic
+def extend(appointment, minutes):
+    """Faculty: the consultation in progress needs more time than was booked.
+
+    The booked length grows, so the extra time is blocked for new bookings, tentative slots
+    that now collide are re-planned, and the approved students behind are told how late
+    they will start (see ``services.refresh_delays``).
+    """
+    try:
+        minutes = int(minutes)
+    except (TypeError, ValueError):
+        raise ValidationError({'minutes': 'Provide the number of extra minutes.'})
+    a = _lock(appointment)
+    error = validate_extension(a, minutes)
+    if error:
+        raise ValidationError({'detail': error})
+    a.duration_minutes += minutes
+    a.save(update_fields=['duration_minutes', 'updated_at'])
+    result = _finish(a)
+    from notifications import triggers
+    triggers.consultation_extended(result, minutes)
     return result

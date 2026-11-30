@@ -185,6 +185,7 @@ class Appointment(models.Model):
     skip_count = models.PositiveSmallIntegerField(default=0)
 
     reason = models.TextField(blank=True, null=True)
+    faculty_response_reason = models.TextField(blank=True, default='')
 
     # =====================================
     # AI PRIORITY AND REQUEST ANALYSIS
@@ -244,6 +245,43 @@ class Appointment(models.Model):
         max_length=500,
         blank=True,
         default=''
+    )
+
+    # =====================================
+    # UNIFIED REQUEST + SCHEDULING
+    # =====================================
+
+    class TimeMode(models.TextChoices):
+        CHOSEN = 'CHOSEN', 'Chosen by the student'
+        AUTO = 'AUTO', 'Assigned automatically (earliest available)'
+
+    # AUTO slots are tentative while PENDING: the planner may move them when a higher
+    # priority request arrives or a slot is freed. They become fixed once approved.
+    time_mode = models.CharField(
+        max_length=8,
+        choices=TimeMode.choices,
+        default=TimeMode.CHOSEN,
+    )
+
+    # Optional deadline the student gave ("assignment due Friday"); feeds the priority score.
+    deadline = models.DateTimeField(null=True, blank=True)
+
+    # First time shown to the student and how often the planner has moved it since.
+    original_time = models.DateTimeField(null=True, blank=True)
+    reschedule_count = models.PositiveSmallIntegerField(default=0)
+
+    # Delay (minutes) the student was last told about because an earlier consultation ran
+    # over its booked time; used so students are only re-notified when it grows.
+    notified_delay_minutes = models.PositiveSmallIntegerField(default=0)
+
+    # Student chose to leave and be called shortly before their turn ("hold my place").
+    hold_place = models.BooleanField(default=False)
+    hold_alerted = models.BooleanField(default=False)
+    # The faculty member is free early and this checked-in student was told to come in.
+    early_call_notified = models.BooleanField(default=False)
+    # Set on the continuation booked when a consultation "needs follow-up".
+    follow_up_of = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.SET_NULL, related_name='follow_ups'
     )
 
     created_at = models.DateTimeField(auto_now_add=True)

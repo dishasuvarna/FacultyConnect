@@ -44,6 +44,13 @@ export function Tickets({ user, onNavigate }) {
   useEffect(() => {
     loadData();
 
+    const unsubCreated = Realtime.on('appointment_created', (a) => {
+      if (Number(a.student) === Number(user.id)) {
+        setAppts((prev) => [...prev.filter((x) => x.id !== a.id), a]);
+        loadData();
+      }
+    });
+
     const unsubPos = Realtime.on('my_queue_position_updated', (posData) => {
       setAppts((prev) =>
         prev.map((x) =>
@@ -57,31 +64,70 @@ export function Tickets({ user, onNavigate }) {
             : x
         )
       );
+      if (posData.faculty_id != null) {
+        setQueues((prev) => {
+          const next = new Map(prev);
+          next.set(posData.faculty_id, {
+            ...(next.get(posData.faculty_id) || {}),
+            faculty_id: posData.faculty_id,
+            queue_length: posData.queue_length,
+          });
+          return next;
+        });
+      }
     });
 
     const unsubUpd = Realtime.on('appointment_updated', (a) => {
-      if (a.student === user.id) {
-        setAppts((prev) => prev.map((x) => (x.id === a.id ? a : x)));
+      if (Number(a.student) === Number(user.id)) {
+        setAppts((prev) => [...prev.filter((x) => x.id !== a.id), a]);
       }
     });
 
     const unsubDel = Realtime.on('appointment_deleted', (info) => {
-      if (info.student === user.id) {
+      if (Number(info.student) === Number(user.id)) {
         setAppts((prev) => prev.filter((x) => x.id !== info.id));
       }
     });
 
+    const poll = window.setInterval(loadData, 12000);
+    const onFocus = () => { if (document.visibilityState === 'visible') loadData(); };
+    document.addEventListener('visibilitychange', onFocus);
     return () => {
+      window.clearInterval(poll);
+      document.removeEventListener('visibilitychange', onFocus);
+      unsubCreated();
       unsubPos();
       unsubUpd();
       unsubDel();
     };
-  }, []);
+  }, [user?.id]);
 
   const handleCheckIn = async (id) => {
     try {
       await API.checkIn(id);
       toast('You are checked in! Please wait to be called.');
+      await loadData();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  };
+
+  const handleHold = async (a) => {
+    try {
+      await API.holdPlace(a.id, !a.hold_place);
+      toast(a.hold_place
+        ? 'Hold removed. Please stay nearby.'
+        : 'You can leave. We will call you shortly before your turn. Check in when you are back.');
+      await loadData();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  };
+
+  const handleMoveNext = async (a) => {
+    try {
+      const res = await API.moveToNextSlot(a.id);
+      toast(`Moved to ${fmtDateTime(res.requested_time)}. Your token and priority are unchanged.`);
       await loadData();
     } catch (err) {
       toast(err.message, 'err');
@@ -126,7 +172,13 @@ export function Tickets({ user, onNavigate }) {
 
   const activeAppts = appts
     .filter(isActive)
-    .sort((a, b) => new Date(a.requested_time) - new Date(b.requested_time));
+    .sort((a, b) => {
+      if (a.status === 'SERVING' && b.status !== 'SERVING') return -1;
+      if (b.status === 'SERVING' && a.status !== 'SERVING') return 1;
+      const ap = Number(a.queue_position || 999999);
+      const bp = Number(b.queue_position || 999999);
+      return ap - bp || new Date(a.created_at || a.requested_time) - new Date(b.created_at || b.requested_time);
+    });
   const historyAppts = appts
     .filter((a) => !isActive(a))
     .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
@@ -225,6 +277,7 @@ export function Tickets({ user, onNavigate }) {
                       <span>
                         <Icon name="calendar" size={15} />
                         {fmtDateTime(a.requested_time)}
+                        {a.status === 'PENDING' && a.time_mode === 'AUTO' && ' (tentative)'}
                       </span>
                       {a.faculty_cabin && (
                         <span>
@@ -249,6 +302,47 @@ export function Tickets({ user, onNavigate }) {
                       )}
                     </div>
 
+                    {live && a.status === 'APPROVED' && a.delay_minutes > 0 && (
+                      <div
+                        style={{
+                          margin: '6px 0',
+                          background: '#fffbeb',
+                          color: '#92400e',
+                          padding: '6px 10px',
+                          borderRadius: 8,
+                          fontSize: 13,
+                          fontWeight: 600,
+                        }}
+                      >
+                        ⏱ Faculty is running late: your visit is now expected around{' '}
+                        {new Date(a.expected_start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{' '}
+                        (about {a.delay_minutes} min later than booked). Your place is kept.
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                          <button type="button" className="btn sm" onClick={() => handleHold(a)}>
+                            {a.hold_place ? 'Stop holding' : 'Hold my place, call me'}
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn sm ${a.rebook_suggested ? 'primary' : ''}`}
+                            onClick={() => handleMoveNext(a)}
+                          >
+                            Move me to the next free slot
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {live && a.status === 'APPROVED' && a.hold_place && !(a.delay_minutes > 0) && (
+                      <div style={{ margin: '6px 0', fontSize: 13 }}>
+                        You asked to be called before your turn.{' '}
+                        <button type="button" className="btn sm" onClick={() => handleHold(a)}>Stop holding</button>
+                      </div>
+                    )}
+                    {live && a.grace_expired && (
+                      <div style={{ margin: '6px 0', color: '#b45309', fontSize: 13, fontWeight: 600 }}>
+                        Your slot started more than 10 minutes ago and you have not checked in. Check in now, or others will be seen first.
+                      </div>
+                    )}
+
                     {live && a.estimated_wait_text && (
                       <div style={{ margin: '6px 0' }}>
                         <span
@@ -269,7 +363,20 @@ export function Tickets({ user, onNavigate }) {
                       </div>
                     )}
 
+                    <div style={{display:'flex',gap:7,alignItems:'center',flexWrap:'wrap',marginTop:7}}>
+                      <span className="pill" style={{fontSize:11}}>Priority: {a.priority || 'MEDIUM'} · {a.faculty_priority_override ? 'Faculty override' : `AI score ${a.priority_score ?? 40}/100`}</span>
+                      {a.ai_analysis?.recurrence_count > 0 && <span className="pill" style={{fontSize:11}}>Repeated issue · {a.ai_analysis.recurrence_count} earlier</span>}
+                    </div>
+                    {a.status === 'PENDING' && a.time_mode === 'AUTO' && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>This time was assigned automatically. It can move earlier or later until the faculty member approves, and you will be notified.</small>}
+                    {a.reschedule_count > 0 && a.original_time && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>Moved {a.reschedule_count} time(s) from {fmtDateTime(a.original_time)} because of request priorities or a freed slot.</small>}
+                    {a.deadline && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>Your deadline: {fmtDateTime(a.deadline)}</small>}
+                    {a.faculty_priority_override && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>AI recommended {a.recommended_priority}; faculty adjusted it. Reason: {a.faculty_override_reason}</small>}
+                    {a.ai_analysis?.explanation && <small style={{display:'block',marginTop:5,color:'var(--muted)'}}>Why this priority? ({a.ai_source === 'LLM' ? 'language model' : a.ai_source === 'EMERGENCY' ? 'emergency fast path' : 'local fallback'}) {a.ai_analysis.explanation}</small>}
+                    {a.ai_analysis?.evidence?.length > 0 && <small style={{display:'block',marginTop:3,color:'var(--muted)'}}>Evidence considered: {a.ai_analysis.evidence.join(' · ')}</small>}
+                    {a.is_emergency && <div role="alert" style={{marginTop:8,padding:8,border:'1px solid #b42318',borderRadius:7,color:'#b42318'}}>Potential emergency detected. Call India emergency services at <a href="tel:112">112</a> now; do not wait for this appointment.</div>}
                     {a.reason && <div className="ticket-reason">{a.reason}</div>}
+                    {a.faculty_response_reason && <div className="ticket-reason"><b>Faculty response:</b> {a.faculty_response_reason}</div>}
+                    {a.ai_analysis?.previous_decline_reasons?.length > 0 && <small style={{display:'block',marginTop:4,color:'var(--muted)'}}>Earlier decline reasons on similar requests: {a.ai_analysis.previous_decline_reasons.join(' · ')}</small>}
 
                     <div className="ticket-actions">
                       <button type="button" className="btn sm" onClick={() => setSelectedQR(a)}>

@@ -22,6 +22,12 @@ export const API = {
 
   // Availability
   availability: (p) => request(`/availability/${qs(p)}`),
+  myPresence: () => request('/availability/me/presence/'),
+  setPresenceSharing: (share) =>
+    request('/availability/me/presence/', { method: 'PATCH', body: { share_location: share } }),
+  sendPresencePing: (d) => request('/availability/me/presence/', { method: 'POST', body: d }),
+  noDeviceWindows: () => request('/availability/no-device-windows/'),
+  createNoDeviceWindow: (d) => request('/availability/no-device-windows/', { method: 'POST', body: d }),
   myAvailability: () => request('/availability/me/'),
   setMyAvailability: (d) => request('/availability/me/', { method: 'PATCH', body: d }),
 
@@ -33,6 +39,15 @@ export const API = {
   slots: (p) => request(`/appointments/slots/${qs(p)}`),
   checkIn: (id) => request(`/appointments/${id}/check-in/`, { method: 'POST' }),
   cancelAppointment: (id) => request(`/appointments/${id}/cancel/`, { method: 'POST' }),
+  holdPlace: (id, hold) =>
+    request(`/appointments/${id}/hold/`, { method: 'POST', body: { hold } }),
+  moveToNextSlot: (id) => request(`/appointments/${id}/move-to-next-slot/`, { method: 'POST' }),
+  followUp: (id, minutes, note) =>
+    request(`/appointments/${id}/follow-up/`, { method: 'POST', body: { minutes, note } }),
+  durationHint: (faculty, reason) =>
+    request(`/appointments/duration-hint/?faculty=${faculty}&reason=${encodeURIComponent(reason || '')}`),
+  extendAppointment: (id, minutes) =>
+    request(`/appointments/${id}/extend/`, { method: 'POST', body: { minutes } }),
   skipAppointment: (id) => request(`/appointments/${id}/skip/`, { method: 'POST' }),
   callNext: () => request('/appointments/queue/call-next/', { method: 'POST' }),
   queue: (facultyId) =>
@@ -46,6 +61,8 @@ export const API = {
   intelligentRequests: () => request('/requests/'),
   createIntelligentRequest: (d, key) => request('/requests/', { method: 'POST', body: d, headers: { 'Idempotency-Key': key } }),
   updateIntelligentRequest: (id, d) => request(`/requests/${id}/`, { method: 'PATCH', body: d }),
+  academicAssistant: () => request('/academic-assistant/'),
+  generateAcademicArtifact: (formData) => request('/academic-assistant/', { method: 'POST', body: formData }),
 
   // Admin User Directory
   users: (p) => request(`/accounts/users/${qs(p)}`),
@@ -60,6 +77,14 @@ export const API = {
   updateMyTimetable: (id, d) => request(`/timetable/me/${id}/`, { method: 'PATCH', body: d }),
   deleteMyTimetable: (id) => request(`/timetable/me/${id}/`, { method: 'DELETE' }),
   facultyFreeSlots: (facultyId, p) => request(`/timetable/faculty/${facultyId}/free-slots/${qs(p)}`),
+  substitutions: () => request('/timetable/substitutions/'),
+  suggestSubstitutes: (p) => request(`/timetable/substitutions/suggestions/${qs(p)}`),
+  createSubstitution: (d) => request('/timetable/substitutions/', { method: 'POST', body: d }),
+  updateSubstitution: (id, d) => request(`/timetable/substitutions/${id}/`, { method: 'PATCH', body: d }),
+  periodSwaps: () => request('/timetable/period-swaps/'),
+  suggestPeriodSwaps: (p) => request(`/timetable/period-swaps/suggestions/${qs(p)}`),
+  createPeriodSwap: (d) => request('/timetable/period-swaps/', { method: 'POST', body: d }),
+  updatePeriodSwap: (id, d) => request(`/timetable/period-swaps/${id}/`, { method: 'PATCH', body: d }),
 
   // Notifications
   notifications: (p) => request(`/notifications/${qs(p)}`),

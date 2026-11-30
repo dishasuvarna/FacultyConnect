@@ -165,6 +165,119 @@ def read_sheet(path, wanted, optional=None):
     return out
 
 
+def read_named_section_roster(path, section):
+    """Read a roster with a header row; detect USN column even if headers are swapped."""
+    if not Path(path).exists():
+        return []
+    workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    sheet = workbook.active
+    rows = list(sheet.iter_rows(values_only=True))
+    if not rows:
+        workbook.close()
+        return []
+    header = [clean(value).lower() for value in rows[0]]
+    usn_idx = next((i for i, value in enumerate(header) if "usn" in value), None)
+    name_idx = next((i for i, value in enumerate(header) if "name" in value), None)
+    # Some supplied sheets have NAME/USN headers but the data columns are reversed.
+    sample = rows[1:min(len(rows), 8)]
+    if sample:
+        for i in range(max(len(row) for row in sample)):
+            matches = sum(1 for row in sample if i < len(row) and re.fullmatch(r'4CB\d{2}CS\d{3}', clean(row[i]).upper()))
+            if matches >= max(1, len(sample) // 2):
+                usn_idx = i
+                name_idx = 1 - i if len(header) >= 2 else None
+                break
+    if usn_idx is None or name_idx is None or usn_idx == name_idx:
+        workbook.close()
+        raise CommandError(f"{section}-section roster must contain student names and USNs.")
+    output, seen = [], set()
+    for row in rows[1:]:
+        if max(name_idx, usn_idx) >= len(row):
+            continue
+        name, usn = clean(row[name_idx]), clean(row[usn_idx]).upper()
+        if not name or not re.fullmatch(r'4CB\d{2}CS\d{3}', usn) or usn in seen:
+            continue
+        seen.add(usn)
+        output.append({'usn': usn, 'name': name})
+    workbook.close()
+    return output
+
+
+def read_section_roster(path):
+    """Read the supplied headerless two-column B-section roster safely."""
+    if not Path(path).exists():
+        return []
+    workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    sheet = workbook.active
+    output, seen = [], set()
+    for row_number, row in enumerate(sheet.iter_rows(values_only=True), start=1):
+        if not row or len(row) < 2:
+            continue
+        usn = clean(row[0]).upper()
+        name = clean(row[1])
+        if not usn or not name:
+            continue
+        # Ignore a possible header row, but reject malformed identifiers.
+        if usn in {'USN', 'STUDENT USN'}:
+            continue
+        if not re.fullmatch(r'4CB\d{2}CS\d{3}', usn):
+            continue
+        if usn in seen:
+            continue
+        seen.add(usn)
+        output.append({'usn': usn, 'name': name})
+    workbook.close()
+    return output
+
+
+
+def read_dummy_aadhaar_rosters(path):
+    """Read B/C section rosters with USN, name and dummy Aadhaar columns."""
+    result = {'B': [], 'C': []}
+    if not Path(path).exists():
+        return result
+    workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        for sheet in workbook.worksheets:
+            title = clean(sheet.title).lower()
+            section = 'B' if 'b' in title else 'C' if 'c' in title else None
+            if section not in result:
+                continue
+            rows = sheet.iter_rows(values_only=True)
+            header = next(rows, None)
+            if not header:
+                continue
+            headers = [clean(value).lower() for value in header]
+            usn_idx = next((i for i, value in enumerate(headers) if 'usn' in value), None)
+            name_idx = next((i for i, value in enumerate(headers) if 'name' in value), None)
+            aadhaar_idx = next((i for i, value in enumerate(headers) if 'aadhaar' in value or 'aadhar' in value), None)
+            if None in (usn_idx, name_idx, aadhaar_idx):
+                raise CommandError(f"{sheet.title} must contain USN, Name and Dummy Aadhaar No columns.")
+            seen = set()
+            for row in rows:
+                if not row or max(usn_idx, name_idx, aadhaar_idx) >= len(row):
+                    continue
+                usn = clean(row[usn_idx]).upper()
+                name = clean(row[name_idx])
+                aadhaar = digits(row[aadhaar_idx])
+                if not usn and not name and not aadhaar:
+                    continue
+                if not re.fullmatch(r'4CB\d{2}CS\d{3}', usn):
+                    raise CommandError(f"Invalid USN in {sheet.title}: {usn!r}")
+                if len(aadhaar) != 12:
+                    raise CommandError(f"Invalid dummy Aadhaar number for {usn}.")
+                if not name:
+                    raise CommandError(f"Missing student name for {usn}.")
+                if usn in seen:
+                    raise CommandError(f"Duplicate USN in {sheet.title}: {usn}")
+                seen.add(usn)
+                result[section].append({'usn': usn, 'name': name, 'aadhaar': aadhaar})
+    finally:
+        workbook.close()
+    return result
+
+
+
 class Command(BaseCommand):
     help = 'Create student, faculty and admin accounts from the Excel sheets or built-in verified records.'
 
@@ -172,6 +285,12 @@ class Command(BaseCommand):
         base = Path(settings.BASE_DIR) / 'seed_data'
         parser.add_argument('--faculty', default=str(base / 'faculty.xlsx'))
         parser.add_argument('--students', default=str(base / 'students.xlsx'))
+        parser.add_argument('--students-b', default=str(base / 'students_b.xlsx'),
+                            help='B-section roster: USN and student name (no passwords supplied).')
+        parser.add_argument('--students-c', default=str(base / 'students_c.xlsx'),
+                            help='C-section roster with NAME and USN columns (no passwords supplied).')
+        parser.add_argument('--students-bc-aadhaar', default=str(base / 'students_b_c_dummy_aadhaar.xlsx'),
+                            help='Combined B/C roster with dummy Aadhaar numbers; used as initial passwords for accounts without a usable password.')
         parser.add_argument('--demo', action='store_true',
                             help='Add sample availability statuses and appointments.')
         parser.add_argument('--reset-passwords', action='store_true',
@@ -236,7 +355,8 @@ class Command(BaseCommand):
         # Fallback to the built-in CSE student list when students.xlsx is not provided
         if not student_rows:
             student_rows = [
-                {'name': n, 'usn': u, 'aadhaar': a, 'sem': sem}
+                {'name': n, 'usn': u, 'aadhaar': a, 'sem': sem,
+                 'section': 'A' if u.startswith('4CB24CS') and 1 <= int(u[-3:]) <= 58 else ''}
                 for n, u, a, sem in DEFAULT_STUDENT_DATA
             ]
         student_users = []
@@ -251,10 +371,85 @@ class Command(BaseCommand):
             user = self._upsert(
                 usn, aadhaar, reset,
                 role=User.Role.STUDENT, first_name=name, last_name='',
-                department=DEPARTMENT, sem=sem_val, aadhaar_number=aadhaar,
+                department=DEPARTMENT, sem=sem_val, section=clean(row.get('section') or ''),
+                aadhaar_number=aadhaar,
             )
             student_users.append(user)
-            login_ids.append(('STUDENT', usn, name, f'Sem {sem_val}'))
+            login_ids.append(('STUDENT', usn, name, f'Sem {sem_val} / Section {user.section or "-"}'))
+
+        # ---- B/C Section rosters ------------------------------------------
+        # The combined workbook is authoritative for B/C dummy Aadhaar numbers.
+        # Legacy name/USN-only files remain available as a fallback.
+        bc_credentials = read_dummy_aadhaar_rosters(opts['students_bc_aadhaar'])
+        b_rows = bc_credentials['B'] or read_section_roster(opts['students_b'])
+        b_created = 0
+        for row in b_rows:
+            usn = row['usn']
+            name = row['name']
+            aadhaar = digits(row.get('aadhaar') or '')
+            existing = User.objects.filter(username=usn).first()
+            if existing and existing.role != User.Role.STUDENT:
+                self.stderr.write(f'Skipped B-section student {usn}: username belongs to a non-student.')
+                continue
+            if existing is None:
+                user = User(
+                    username=usn, role=User.Role.STUDENT,
+                    first_name=name, last_name='',
+                    department=DEPARTMENT, sem=5, section='B',
+                    aadhaar_number=aadhaar or None,
+                )
+                if aadhaar:
+                    user.set_password(aadhaar)
+                else:
+                    user.set_unusable_password()
+                user.save()
+                b_created += 1
+            else:
+                existing.first_name = name
+                existing.department = DEPARTMENT
+                existing.sem = existing.sem or 5
+                existing.section = 'B'
+                if aadhaar:
+                    existing.aadhaar_number = aadhaar
+                    if reset or not existing.has_usable_password():
+                        existing.set_password(aadhaar)
+                existing.save()
+                user = existing
+            student_users.append(user)
+            login_ids.append(('STUDENT', usn, name, 'Sem 5 / Section B (dummy Aadhaar initial password)' if aadhaar else 'Sem 5 / Section B (credential setup required)'))
+
+        # ---- C Section roster ---------------------------------------------
+        c_rows = bc_credentials['C'] or read_named_section_roster(opts['students_c'], 'C')
+        c_created = 0
+        for row in c_rows:
+            usn, name = row['usn'], row['name']
+            aadhaar = digits(row.get('aadhaar') or '')
+            existing = User.objects.filter(username=usn).first()
+            if existing and existing.role != User.Role.STUDENT:
+                self.stderr.write(f'Skipped C-section student {usn}: username belongs to a non-student.')
+                continue
+            if existing is None:
+                user = User(username=usn, role=User.Role.STUDENT, first_name=name, last_name='',
+                            department=DEPARTMENT, sem=5, section='C', aadhaar_number=aadhaar or None)
+                if aadhaar:
+                    user.set_password(aadhaar)
+                else:
+                    user.set_unusable_password()
+                user.save()
+                c_created += 1
+            else:
+                existing.first_name = name
+                existing.department = DEPARTMENT
+                existing.sem = existing.sem or 5
+                existing.section = 'C'
+                if aadhaar:
+                    existing.aadhaar_number = aadhaar
+                    if reset or not existing.has_usable_password():
+                        existing.set_password(aadhaar)
+                existing.save()
+                user = existing
+            student_users.append(user)
+            login_ids.append(('STUDENT', usn, name, 'Sem 5 / Section C (dummy Aadhaar initial password)' if aadhaar else 'Sem 5 / Section C (credential setup required)'))
 
         # ---- Admin ---------------------------------------------------------
         admin_id = 'ADM2026'
@@ -286,11 +481,15 @@ class Command(BaseCommand):
                 writer.writerows(login_ids)
 
         self.stdout.write(self.style.SUCCESS(
-            f'{len(faculty_users)} faculty, {len(student_users)} students, 1 admin ready.'
+            f'{len(faculty_users)} faculty, {len(student_users)} students (B roster: {len(b_rows)}, C roster: {len(c_rows)}; {b_created + c_created} new B/C accounts need credentials), 1 admin ready.'
         ))
         self.stdout.write(f'Admin login ->  ID: {admin_id}   Password: {admin_number}')
         self.stdout.write('Faculty log in with VTU ID + Aadhaar number.')
-        self.stdout.write('Students log in with USN + Aadhaar number.')
+        self.stdout.write('Students with credentials log in with USN + Aadhaar number.')
+        if b_rows or c_rows:
+            self.stdout.write(self.style.WARNING(
+                'B/C dummy Aadhaar values are used as initial passwords for new accounts and accounts with unusable passwords. Existing usable passwords are preserved unless --reset-passwords is supplied. Students should change initial passwords after login.'
+            ))
 
     # ------------------------------------------------------------------
     def _upsert(self, username, password, reset, **fields):

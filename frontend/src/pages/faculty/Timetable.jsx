@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { API } from '../../api/endpoints';
+import { Realtime } from '../../api/realtime';
+import { SubstitutionManager } from '../../components/SubstitutionManager';
 import { Icon } from '../../components/Icons';
 import { PageHeader } from '../../components/Layout';
 import { ConfirmModal, Modal } from '../../components/Modal';
@@ -47,7 +49,18 @@ export function Timetable({ user }) {
 
   useEffect(() => {
     loadTimetable();
-  }, []);
+    const off = Realtime.on('timetable_updated', (info) => {
+      if ((info?.faculty_ids || []).map(Number).includes(Number(user?.id))) loadTimetable();
+    });
+    const poll = window.setInterval(loadTimetable, 30000);
+    const onFocus = () => { if (document.visibilityState === 'visible') loadTimetable(); };
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.clearInterval(poll);
+      document.removeEventListener('visibilitychange', onFocus);
+      off();
+    };
+  }, [user?.id]);
 
   const handleOpenAdd = () => {
     setForm({
@@ -110,8 +123,10 @@ export function Timetable({ user }) {
     <>
       <PageHeader
         title="My Weekly Timetable"
-        lead="Manage your teaching classes, meeting hours, and open consultation slots for students."
+        lead="Your imported faculty timetable and any consultation blocks you add are shown here. Accepted substitutions and period exchanges refresh automatically."
       />
+
+      <SubstitutionManager user={user} />
 
       <div className="stats" style={{ marginBottom: 18 }}>
         <div className="stat">

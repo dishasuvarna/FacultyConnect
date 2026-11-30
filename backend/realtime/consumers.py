@@ -30,6 +30,7 @@ class EventsConsumer(AsyncJsonWebsocketConsumer):
 
         # Join common and user-specific groups
         await self.channel_layer.group_add('broadcast_availability', self.channel_name)
+        await self.channel_layer.group_add('broadcast_timetable', self.channel_name)
         await self.channel_layer.group_add(f'user_{self.user.id}', self.channel_name)
 
         user_role = getattr(self.user, 'role', None)
@@ -54,6 +55,7 @@ class EventsConsumer(AsyncJsonWebsocketConsumer):
     async def disconnect(self, close_code):
         if hasattr(self, 'user') and self.user and not self.user.is_anonymous:
             await self.channel_layer.group_discard('broadcast_availability', self.channel_name)
+            await self.channel_layer.group_discard('broadcast_timetable', self.channel_name)
             await self.channel_layer.group_discard(f'user_{self.user.id}', self.channel_name)
 
             user_role = getattr(self.user, 'role', None)

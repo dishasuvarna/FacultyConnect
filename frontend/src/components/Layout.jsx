@@ -14,6 +14,7 @@ export const NAV_CONFIG = {
     { id: 'desk', label: 'My desk', icon: 'radio' },
     { id: 'timetable', label: 'Timetable', icon: 'calendar' },
     { id: 'history', label: 'All requests', icon: 'queue' },
+    { id: 'academic-assistant', label: 'Academic assistant', icon: 'book' },
     { id: 'profile', label: 'Profile', icon: 'user' },
   ],
   ADMIN: [

@@ -1,4 +1,6 @@
 from datetime import date
+import os
+import threading
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -16,8 +18,9 @@ from .serializers import (
     AppointmentStatusUpdateSerializer,
     AppointmentStudentUpdateSerializer,
 )
-from . import queueing
-from .services import recompute_queue
+from . import handling, queueing
+from .services import delay_projection, faculty_warnings, recompute_queue, refresh_delays
+from .allocator import earliest_slot, insert_time, rebalance
 from .slots import MAX_DURATION, MIN_DURATION, lock_users, slots_for_day, validate_booking
 from realtime.events import (
     broadcast_appointment_created,
@@ -60,26 +63,95 @@ class AppointmentListCreateView(generics.ListCreateAPIView):
             queryset = queryset.filter(updated_at__gt=since)
         return queryset
 
+    def create(self, request, *args, **kwargs):
+        response = super().create(request, *args, **kwargs)
+        if response.status_code == 201 and response.data.get('is_emergency'):
+            # Same emergency guidance the old "intelligent request" form gave.
+            from request_intelligence.models import EmergencyContact
+            data = dict(response.data)
+            data.update({
+                'emergency': True,
+                'emergency_number': '112',
+                'campus_contacts': list(
+                    EmergencyContact.objects.filter(active=True).values('name', 'phone', 'role')
+                ),
+            })
+            response.data = data
+        return response
+
     @transaction.atomic
     def perform_create(self, serializer):
-        if self.request.user.role != User.Role.STUDENT:
+        user = self.request.user
+        if user.role != User.Role.STUDENT:
             raise PermissionDenied('Only students can request appointments.')
         faculty = serializer.validated_data['faculty']
-        # Lock faculty + student, then re-check: two simultaneous requests for the same
-        # slot cannot both pass validation.
-        lock_users(faculty.pk, self.request.user.pk)
-        validate_booking(
-            faculty,
-            self.request.user,
-            serializer.validated_data['requested_time'],
-            serializer.validated_data.get('duration_minutes', Appointment.DEFAULT_DURATION_MINUTES),
+        # Lock faculty + student first (this is the first statement of the transaction),
+        # then re-check: two simultaneous requests for the same slot cannot both pass.
+        lock_users(faculty.pk, user.pk)
+        duration = serializer.validated_data.get(
+            'duration_minutes', Appointment.DEFAULT_DURATION_MINUTES
         )
-        appointment = serializer.save(student=self.request.user)
+        requested = serializer.validated_data.get('requested_time')
+        if requested is None:
+            # "Earliest available": the system picks a free slot inside the timetable.
+            from request_intelligence.services import emergency_signal
+            requested = earliest_slot(
+                faculty, user, duration,
+                preempt=bool(emergency_signal(serializer.validated_data.get('reason') or '')),
+            )
+            if requested is None:
+                raise ValidationError({
+                    'detail': 'No free slot in the next two weeks. Please try another faculty member.'
+                })
+            extra = {
+                'requested_time': insert_time(faculty, requested, user.pk),
+                'time_mode': Appointment.TimeMode.AUTO,
+            }
+        else:
+            validate_booking(faculty, user, requested, duration)
+            extra = {'time_mode': Appointment.TimeMode.CHOSEN}
+        appointment = serializer.save(
+            student=user, original_time=extra.get('requested_time', requested), **extra
+        )
+        from .ai_triage import analyze_appointment, process_appointment_ai
+        analyze_appointment(appointment, use_llm=False)
+        # Priority is known now: let the planner place this request among the tentative ones
+        # (without telling the student their first time "changed").
+        rebalance(appointment.faculty, silent_pks=[appointment.pk])
         recompute_queue(appointment.faculty)
         appointment.refresh_from_db()
         broadcast_appointment_created(appointment)
         from notifications import triggers
         triggers.new_request(appointment)
+        if appointment.is_emergency:
+            transaction.on_commit(lambda appointment_id=appointment.id: threading.Thread(
+                target=_notify_responders, args=(appointment_id,), daemon=True
+            ).start())
+        if os.getenv("OPENAI_API_KEY") and not appointment.is_emergency:
+            transaction.on_commit(lambda appointment_id=appointment.id: threading.Thread(
+                target=process_appointment_ai, args=(appointment_id,), daemon=True
+            ).start())
+
+
+def _notify_responders(appointment_id):
+    """Optional campus-responder webhook (same CAMPUS_EMERGENCY_WEBHOOK the request inbox used)."""
+    url = os.getenv("CAMPUS_EMERGENCY_WEBHOOK")
+    if not url:
+        return
+    try:
+        import json
+        import urllib.request
+        from django.db import close_old_connections
+        close_old_connections()
+        a = Appointment.objects.get(pk=appointment_id)
+        payload = json.dumps({
+            "appointment_id": a.id, "category": "SAFETY", "message": (a.reason or "")[:1000],
+            "student_id": a.student_id, "created_at": a.created_at.isoformat(),
+        }).encode()
+        urllib.request.urlopen(urllib.request.Request(
+            url, data=payload, headers={"Content-Type": "application/json"}), timeout=5).read()
+    except Exception:
+        pass  # never blocks the 112 guidance shown to the student
 
 
 class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -109,13 +181,25 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
         lock_users(instance.faculty_id, instance.student_id)
         instance.refresh_from_db()  # re-read under the lock: statuses may have just changed
         old_status = instance.status
+        old_reason = instance.reason
         # PUT behaves like PATCH: only the fields this role may edit exist.
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         appointment = serializer.save()
+        if request.user.role == User.Role.STUDENT and appointment.reason != old_reason:
+            from .ai_triage import analyze_appointment
+            analyze_appointment(appointment, use_llm=False)
+            needs_ai_refinement = bool(os.getenv("OPENAI_API_KEY") and not appointment.is_emergency)
+        else:
+            needs_ai_refinement = False
         recompute_queue(appointment.faculty)
         appointment.refresh_from_db()
         broadcast_appointment_updated(appointment)
+        if needs_ai_refinement:
+            from .ai_triage import process_appointment_ai
+            transaction.on_commit(lambda appointment_id=appointment.id: threading.Thread(
+                target=process_appointment_ai, args=(appointment_id,), daemon=True
+            ).start())
 
         # Trigger targeted student notifications on status transitions
         if old_status != appointment.status:
@@ -139,7 +223,7 @@ class AppointmentDetailView(generics.RetrieveUpdateDestroyAPIView):
                         actor=fac,
                         category=Notification.Category.STATUS_CHANGE,
                         title='Appointment Declined',
-                        message=f'Your visit request with {fac_name} was declined.',
+                        message=f'Your visit request with {fac_name} was declined. Reason: {appointment.faculty_response_reason or "Please review your request history."}',
                         appointment=appointment,
                     )
                 elif appointment.status == Appointment.Status.COMPLETED:
@@ -201,6 +285,10 @@ class QueueView(APIView):
         else:
             faculty = get_object_or_404(User, pk=faculty_id, role=User.Role.FACULTY)
 
+        # Nothing happens on its own when a consultation runs over, so whoever opens the
+        # queue triggers the "running late" check (cheap: no-op unless the delay grew).
+        refresh_delays(faculty)
+
         active = (
             Appointment.objects.filter(
                 faculty=faculty, status__in=Appointment.ACTIVE_STATUSES
@@ -213,12 +301,14 @@ class QueueView(APIView):
             return Response({
                 'faculty': faculty.pk,
                 'queue_length': active.count(),
+                'warnings': faculty_warnings(faculty),
                 'queue': AppointmentSerializer(
                     active, many=True, context={'request': request}
                 ).data,
             })
 
         mine = active.filter(student=user).first()
+        delay = delay_projection(faculty).get(mine.pk) if mine else None
         prediction = None
         if mine:
             try:
@@ -234,6 +324,8 @@ class QueueView(APIView):
             'my_appointment_id': mine.pk if mine else None,
             'estimated_wait_minutes': prediction['estimated_minutes'] if prediction else None,
             'estimated_wait_text': prediction['display_text'] if prediction else None,
+            'expected_start_time': delay[0].isoformat() if delay else None,
+            'delay_minutes': delay[1] if delay else 0,
             'estimated_wait_range': f"{prediction['min_minutes']}–{prediction['max_minutes']} mins" if prediction else None,
         })
 
@@ -316,6 +408,75 @@ class SkipView(_AppointmentActionView):
 
     def run(self, appointment):
         return queueing.skip(appointment)
+
+
+class ExtendView(_AppointmentActionView):
+    """Faculty/admin: the consultation in progress needs more time (POST {"minutes": 10})."""
+
+    allowed_roles = (User.Role.FACULTY, User.Role.ADMIN)
+
+    def run(self, appointment):
+        return queueing.extend(appointment, self.request.data.get('minutes', 10))
+
+
+class HoldView(_AppointmentActionView):
+    """Student: leave and be called shortly before the turn (POST {"hold": true|false})."""
+
+    allowed_roles = (User.Role.STUDENT,)
+
+    def run(self, appointment):
+        hold = self.request.data.get('hold', True)
+        if not isinstance(hold, bool):
+            raise ValidationError({'hold': 'Send true or false.'})
+        return handling.set_hold(appointment, hold)
+
+
+class MoveToNextSlotView(_AppointmentActionView):
+    """Student: the faculty member is running late, move my visit to the next free slot."""
+
+    allowed_roles = (User.Role.STUDENT,)
+
+    def run(self, appointment):
+        return handling.move_to_next_slot(appointment)
+
+
+class FollowUpView(_AppointmentActionView):
+    """Faculty/admin: end this consultation and book a continuation (POST {"minutes", "note"}).
+
+    Responds with the new follow-up appointment."""
+
+    allowed_roles = (User.Role.FACULTY, User.Role.ADMIN)
+
+    def run(self, appointment):
+        return handling.follow_up(
+            appointment,
+            self.request.data.get('minutes'),
+            str(self.request.data.get('note', '')),
+        )
+
+
+class DurationHintView(APIView):
+    """GET /duration-hint/?faculty=<id>&reason=<text>: a suggested booking length."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        faculty_id = request.query_params.get('faculty', '')
+        if not faculty_id.isdigit():
+            raise ValidationError({'faculty': 'Provide ?faculty=<faculty id>.'})
+        faculty = get_object_or_404(User, pk=int(faculty_id), role=User.Role.FACULTY)
+        from .duration_hint import suggest_minutes
+        from .prediction import get_faculty_consultation_stats
+        stats = get_faculty_consultation_stats(faculty)
+        hint = suggest_minutes(
+            stats['avg_minutes'], stats['count'], request.query_params.get('reason', '')[:1000]
+        )
+        return Response({
+            'suggested_minutes': hint['minutes'],
+            'basis': hint['basis'],
+            'min_minutes': MIN_DURATION,
+            'max_minutes': MAX_DURATION,
+        })
 
 
 class CallNextView(APIView):

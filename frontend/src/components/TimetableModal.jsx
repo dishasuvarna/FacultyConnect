@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { API } from '../api/endpoints';
+import { Realtime } from '../api/realtime';
 import { Modal } from './Modal';
 import { useToast } from './Toast';
 
@@ -16,6 +17,7 @@ function formatTime(t) {
 export function TimetableModal({ isOpen, onClose, faculty, onSelectSlot }) {
   const [entries, setEntries] = useState([]);
   const [selectedDay, setSelectedDay] = useState('ALL');
+  const [effectiveDate, setEffectiveDate] = useState('');
   const [loading, setLoading] = useState(false);
   const toast = useToast();
 
@@ -25,20 +27,34 @@ export function TimetableModal({ isOpen, onClose, faculty, onSelectSlot }) {
   useEffect(() => {
     if (isOpen && facId) {
       setLoading(true);
-      API.timetable(facId)
+      API.timetable(facId, effectiveDate ? { date: effectiveDate } : undefined)
         .then((data) => setEntries(data || []))
         .catch((err) => toast(err.message, 'err'))
         .finally(() => setLoading(false));
     }
-  }, [isOpen, facId]);
+  }, [isOpen, facId, effectiveDate]);
+
+  useEffect(() => {
+    const off = Realtime.on('timetable_updated', (info) => {
+      const ids = info?.faculty_ids || [];
+      if (!isOpen || !ids.map(Number).includes(Number(facId))) return;
+      if (effectiveDate && info.date !== effectiveDate) return;
+      API.timetable(facId, effectiveDate ? { date: effectiveDate } : undefined)
+        .then((data) => setEntries(data || []))
+        .catch((err) => toast(err.message, 'err'));
+    });
+    return off;
+  }, [isOpen, facId, effectiveDate]);
 
   if (!faculty) return null;
 
   const consultCount = entries.filter((e) => e.entry_type === 'CONSULTATION').length;
   const classCount = entries.filter((e) => e.entry_type === 'CLASS').length;
 
-  const daysToShow =
-    selectedDay === 'ALL' ? [0, 1, 2, 3, 4, 5] : [WEEKDAYS.indexOf(selectedDay)];
+  const effectiveWeekday = effectiveDate ? ((new Date(`${effectiveDate}T00:00:00`).getDay() + 6) % 7) : null;
+  const daysToShow = effectiveDate
+    ? [effectiveWeekday]
+    : selectedDay === 'ALL' ? [0, 1, 2, 3, 4, 5] : [WEEKDAYS.indexOf(selectedDay)];
 
   return (
     <Modal
@@ -61,6 +77,13 @@ export function TimetableModal({ isOpen, onClose, faculty, onSelectSlot }) {
           <span className="lamp" style={{ background: '#12a06b' }} />
           Consultation Hours ({consultCount})
         </span>
+      </div>
+
+      <div className="field" style={{ maxWidth: 280, marginTop: 12 }}>
+        <label htmlFor="effective-timetable-date">Check actual schedule for a specific date (includes accepted substitutions and period exchanges)</label>
+        <input id="effective-timetable-date" className="input" type="date" value={effectiveDate}
+          onChange={e=>{setEffectiveDate(e.target.value);setSelectedDay('ALL');}} />
+        {effectiveDate && <button type="button" className="btn sm" style={{marginTop:6}} onClick={()=>setEffectiveDate('')}>Show regular weekly timetable</button>}
       </div>
 
       <div className="filters" style={{ marginBottom: '14px' }}>
@@ -124,6 +147,8 @@ export function TimetableModal({ isOpen, onClose, faculty, onSelectSlot }) {
                             <div className="tt-title">
                               <b>{b.title || b.entry_type_display}</b>
                             </div>
+                            {b.is_substitution && <div className="tt-sub" style={{fontWeight:700}}>Substitute faculty · for {b.substituted_for_name}</div>}
+                            {b.is_period_swap && <div className="tt-sub" style={{fontWeight:700}}>Period exchanged with {b.swapped_with_name}</div>}
                             {b.section && <div className="tt-sub">Section: {b.section}</div>}
                             {b.room && <div className="tt-sub">Room: {b.room}</div>}
                             <div className="tt-badge">{b.entry_type_display}</div>

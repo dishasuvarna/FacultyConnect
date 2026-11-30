@@ -16,6 +16,8 @@ from django.utils import timezone
 DEFAULT_AVG_DURATION_MINUTES = 14.0
 DEPARTMENT_PRIOR_WEIGHT = 5.0
 DEFAULT_SKIP_RATE = 0.08  # ~8% no-show/skip probability
+DEFAULT_STD_MINUTES = 5.0  # typical spread of consultation lengths
+RECENCY_DECAY = 0.93
 
 
 def get_time_of_day_multiplier(dt):
@@ -51,19 +53,31 @@ def get_faculty_consultation_stats(faculty):
         return {
             'avg_minutes': DEFAULT_AVG_DURATION_MINUTES,
             'count': 0,
+            'std_minutes': DEFAULT_STD_MINUTES,
             'skip_rate': DEFAULT_SKIP_RATE,
         }
 
+    # Most recent consultations first, so the estimate tracks how the faculty
+    # member works now rather than months ago. Recency-weighted (decay 0.93).
     durations = []
-    for a in completed[:50]:
+    for a in completed.order_by('-finished_at')[:50]:
         dur = (a.finished_at - a.started_at).total_seconds() / 60.0
         if 2.0 <= dur <= 60.0:  # Filter out anomalies
             durations.append(dur)
 
-    sample_avg = sum(durations) / len(durations) if durations else DEFAULT_AVG_DURATION_MINUTES
+    if durations:
+        weights = [RECENCY_DECAY ** i for i in range(len(durations))]
+        sample_avg = sum(w * d for w, d in zip(weights, durations)) / sum(weights)
+        variance = sum(w * (d - sample_avg) ** 2 for w, d in zip(weights, durations)) / sum(weights)
+        sample_std = math.sqrt(variance)
+    else:
+        sample_avg, sample_std = DEFAULT_AVG_DURATION_MINUTES, DEFAULT_STD_MINUTES
 
     # Bayesian shrinkage: blend sample average with prior department average
     blended_avg = (len(durations) * sample_avg + DEPARTMENT_PRIOR_WEIGHT * DEFAULT_AVG_DURATION_MINUTES) / (
+        len(durations) + DEPARTMENT_PRIOR_WEIGHT
+    )
+    blended_std = (len(durations) * sample_std + DEPARTMENT_PRIOR_WEIGHT * DEFAULT_STD_MINUTES) / (
         len(durations) + DEPARTMENT_PRIOR_WEIGHT
     )
 
@@ -87,6 +101,7 @@ def get_faculty_consultation_stats(faculty):
     return {
         'avg_minutes': round(blended_avg, 1),
         'count': count,
+        'std_minutes': round(blended_std, 1),
         'skip_rate': min(0.30, max(0.02, skip_rate)),
     }
 
@@ -177,8 +192,13 @@ def predict_waiting_time(faculty, queue_position, appointment=None, now=None):
         total_estimate = ahead_count * effective_rate
 
     est = max(2, round(total_estimate))
-    min_est = max(1, round(est * 0.75))
-    max_est = max(min_est + 3, round(est * 1.30))
+    # 80% interval: consultation lengths add up, so the spread grows with the
+    # square root of the number of people ahead (independent durations).
+    spread = 1.28 * stats['std_minutes'] * math.sqrt(max(1, ahead_count))
+    spread *= 1.0 if stats['count'] >= 10 else 1.25  # less history -> wider range
+    min_est = max(1, int(math.floor(est - spread)))
+    max_est = max(min_est + 3, int(math.ceil(est + spread)))
+    min_est = min(min_est, est)
 
     confidence = 'HIGH' if stats['count'] >= 10 else ('MEDIUM' if stats['count'] >= 3 else 'LOW')
 

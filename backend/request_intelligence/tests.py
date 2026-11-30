@@ -8,11 +8,18 @@ User=get_user_model()
 
 class PriorityTests(TestCase):
     def test_deterministic_priority(self):
-        facts={"urgency":5,"consequence":5,"academic_impact":5}
+        facts={"urgency":5,"immediacy":5,"consequence":5,"academic_impact":5,"distress":5}
         a=deterministic_score(facts,None)
         b=deterministic_score(facts,None)
         self.assertEqual(a,b)
         self.assertEqual(a[1],"CRITICAL")
+        self.assertEqual(a[0],100)
+
+    def test_priority_score_bands_have_clear_floor_values(self):
+        from .services import deterministic_score
+        self.assertEqual(deterministic_score({"urgency":0}, None)[1], "LOW")
+        self.assertEqual(deterministic_score({"urgency":4,"consequence":4}, None)[1], "MEDIUM")
+        self.assertEqual(deterministic_score({"urgency":5,"immediacy":5,"consequence":4,"academic_impact":2}, None)[1], "HIGH")
     def test_deadline_increases_score(self):
         import datetime
         from django.utils import timezone
@@ -67,3 +74,117 @@ class RequestApiTests(TestCase):
         self.assertEqual(res.status_code,200)
         r.refresh_from_db()
         self.assertEqual(r.override_priority,"HIGH")
+
+    def test_repeated_declined_same_reason_increases_priority_context(self):
+        from .services import process_request
+        old = StudentRequest.objects.create(
+            student=self.student, faculty=self.faculty,
+            original_message="The portal is blocked and I cannot submit my exam registration",
+            status="DECLINED",
+        )
+        current = StudentRequest.objects.create(
+            student=self.student, faculty=self.faculty,
+            original_message="I cannot submit my exam registration because the portal is blocked",
+        )
+        current, _ = process_request(current, allow_ai=False)
+        self.assertGreaterEqual(current.recurrence_count, 1)
+        self.assertGreaterEqual(current.previous_declines, 1)
+        self.assertGreater(current.recurrence_bonus, 0)
+
+    def test_simultaneous_student_requests_remain_independent_records(self):
+        created = []
+        for index in range(5):
+            response = self.client.post(
+                "/api/requests/",
+                {"message": f"Please review my project report number {index}", "faculty": self.faculty.id},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=f"simultaneous-{index}",
+            )
+            self.assertEqual(response.status_code, 201)
+            created.append(response.data["request"]["id"])
+        self.assertEqual(len(set(created)), 5)
+        self.assertEqual(StudentRequest.objects.filter(student=self.student).count(), 5)
+
+    def test_offline_similar_reports_share_issue_group(self):
+        from .services import process_request
+        first = StudentRequest.objects.create(
+            student=self.student, faculty=self.faculty,
+            original_message="The exam registration portal is blocked and I cannot submit the form",
+        )
+        second_student = User.objects.create_user(
+            username="student2", password="x", role="STUDENT", department="CSE"
+        )
+        second = StudentRequest.objects.create(
+            student=second_student, faculty=self.faculty,
+            original_message="I cannot submit the exam registration form because the portal is blocked",
+        )
+        first, _ = process_request(first, allow_ai=False)
+        second, _ = process_request(second, allow_ai=False)
+        self.assertIsNotNone(first.group_id)
+        self.assertEqual(first.group_id, second.group_id)
+
+    def test_faculty_list_respects_manual_priority_override(self):
+        low = StudentRequest.objects.create(
+            student=self.student, faculty=self.faculty, original_message="Routine question",
+            priority="LOW", score=20,
+        )
+        medium = StudentRequest.objects.create(
+            student=self.student, faculty=self.faculty, original_message="Assessment issue",
+            priority="MEDIUM", score=55,
+        )
+        low.override_priority = "HIGH"
+        low.save(update_fields=["override_priority"])
+        self.client.force_authenticate(self.faculty)
+        response = self.client.get("/api/requests/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data[0]["id"], low.id)
+
+
+from django.test import SimpleTestCase
+
+
+class OfflineAnalysisTests(SimpleTestCase):
+    def test_calm_wording_lowers_urgency(self):
+        from .services import _fallback_extract
+        calm = _fallback_extract("Could you explain the exam pattern whenever you are free, no rush")
+        urgent = _fallback_extract("Exam tomorrow and my hall ticket is not available on the portal")
+        self.assertLessEqual(calm["urgency"], 2)
+        self.assertEqual(calm["immediacy"], 0)
+        self.assertGreaterEqual(urgent["urgency"], 5)
+        self.assertEqual(urgent["category"], "URGENT_ACADEMIC")
+
+    def test_fallback_reports_verifiable_evidence(self):
+        from .services import _fallback_extract
+        text = "Exam tomorrow and my hall ticket is not available on the portal"
+        facts = _fallback_extract(text)
+        self.assertTrue(facts["evidence"])
+        for phrase in facts["evidence"]:
+            self.assertIn(phrase.lower(), text.lower())
+
+    def test_word_boundaries_avoid_false_matches(self):
+        from .services import _fallback_extract
+        facts = _fallback_extract("Please share an example of a good report")
+        self.assertEqual(facts["evidence"], [])
+
+    def test_relative_deadline_inference(self):
+        from django.utils import timezone
+        from .services import _infer_deadline
+        now = timezone.now()
+        self.assertGreater(_infer_deadline("submission is tomorrow", now), now)
+        self.assertAlmostEqual((_infer_deadline("in 3 hours", now) - now).total_seconds(), 3 * 3600, delta=5)
+        self.assertIsNone(_infer_deadline("sometime later", now))
+
+    def test_model_evidence_must_appear_in_message(self):
+        from .services import verify_extraction
+        text = "My exam registration portal is blocked"
+        good = {"urgency": 4, "immediacy": 3, "consequence": 4, "academic_impact": 3,
+                "confidence": 0.8, "evidence": ["Portal is BLOCKED"]}
+        self.assertEqual(verify_extraction(good, text)["evidence"], ["Portal is BLOCKED"])
+        bad = dict(good, evidence=["student threatened to quit"])
+        with self.assertRaises(ValueError):
+            verify_extraction(bad, text)
+
+    def test_expertise_matching_uses_stems_and_ignores_generic_words(self):
+        from .services import _expertise_stems
+        self.assertTrue(_expertise_stems("doubt in sorting algorithms") & _expertise_stems("Algorithm design"))
+        self.assertFalse(_expertise_stems("I have a doubt in the assignment") & _expertise_stems("assignment exam"))
